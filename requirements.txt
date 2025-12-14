@@ -1,16 +1,15 @@
 numba
-numpy
-torch
-torchaudio
+# torch
+# torchaudio
 tqdm
-yaml
+pyyaml
 srt
-moviepy
+moviepy==1.0.3
 opencc-python-reimplemented
 parameterized
 more-itertools
-tiktoken==0.3.1
-ffmpeg-python==0.2.0
+tiktoken
+ffmpeg-python
 diffusers
 tiktoken
 transformers

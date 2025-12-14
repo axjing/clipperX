@@ -18,10 +18,21 @@ def get_input_param():
     parser.add_argument("inputs", type=str, default=r"E:/ARTLIFEVido/230430/20230430_225530-1.m4a",nargs="+", help="Inputs filenames/folders")
     parser.add_argument('-cfg', '--cfg', default='config', required=False, type=str,
                         help='Your detailed configuration of Flow')
+    
+    parser.add_argument('--translator-type', type=str, default='hunyuanmt', 
+                   choices=['openai', 'deepl', 'google', 'hunyuanmt', 'local'],
+                   help='选择翻译器类型')
+    parser.add_argument('--bilingual-format', type=str, default='dual_line',
+                    choices=['dual_line', 'brackets', 'slash'],
+                    help='双语字幕格式')
+    parser.add_argument('--no-bilingual', action='store_false', dest='bilingual',
+                    help='禁用双语字幕')
 
     args = parser.parse_args()
     args = YamlParser(args.cfg, path='').add_args(args)
+    logger.info("-------->>> Input parameters: <<<--------")
     logger.info(args)
+    logger.info("-------->>> ================= <<<--------")
     return args
 
 def main():
