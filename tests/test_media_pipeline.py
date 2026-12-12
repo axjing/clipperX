@@ -114,10 +114,10 @@ def test_mashup_caption_check_look_and_render(tmp_path: Path) -> None:
 
     mashed = tmp_path / "mashed.mp4"
     m_res = _run_tool("mashup", [
-        str(a), str(b), "--aspect", "9:16", "--width", "540", "--fit", "crop",
+        str(a), str(b), "--aspect", "9:16", "--width", "540", "--fit", "crop", "--crop-anchor", "left",
         "--transition", "fade", "--transition-duration", "0.4",
         "--broll", str(broll), "--broll-at", "1.0", "--broll-duration", "0.8", "--broll-audio", "mix",
-        "--music", str(bgm), "--duck", "--lufs", "-14",
+        "--music", str(bgm), "--music-fade-out", "1.2", "--duck", "--lufs", "-14",
         "-o", str(mashed),
     ])
     assert m_res["verified"] is True
@@ -127,7 +127,7 @@ def test_mashup_caption_check_look_and_render(tmp_path: Path) -> None:
     srt_p = tmp_path / "bi.srt"
     srt_p.write_text("1\n00:00:00,200 --> 00:00:02,000\nHello clipperX\n你好，智能剪辑助手\n", encoding="utf-8")
     captioned = tmp_path / "captioned.mp4"
-    c_res = _run_tool("caption", [str(mashed), "--srt", str(srt_p), "--mode", "burn", "--animate", "pop", "-o", str(captioned)])
+    c_res = _run_tool("caption", [str(mashed), "--srt", str(srt_p), "--mode", "burn", "--position", "top", "--animate", "pop", "-o", str(captioned)])
     assert c_res["verified"] is True
 
     muxed = tmp_path / "muxed.mp4"
@@ -143,18 +143,26 @@ def test_mashup_caption_check_look_and_render(tmp_path: Path) -> None:
     chk_res = _run_tool("check", [str(captioned), "--platform", "douyin", "--content"], check=False)
     assert "rows" in chk_res
 
-    # Declarative render.py with caching
+    # Declarative render.py with caching & file-fingerprint invalidation
     proj_p = tmp_path / "project.json"
     render_out = tmp_path / "rendered.mp4"
+    cache_dir = tmp_path / "cache"
     proj_p.write_text(json.dumps({
         "output": str(render_out),
         "clips": [{"src": str(a), "in": "0", "out": "1.5"}],
         "mashup": {"aspect": "9:16", "fit": "pad", "lufs": -14},
         "captions": {"srt": str(srt_p), "mode": "burn"},
     }), encoding="utf-8")
-    r_res = _run_tool("render", [str(proj_p), "--cache-dir", str(tmp_path / "cache"), "--overwrite"])
+    r_res = _run_tool("render", [str(proj_p), "--cache-dir", str(cache_dir), "--overwrite"])
     assert r_res["verified"] is True
     assert render_out.exists()
+    first_cap_stage = [s["output"] for s in r_res["stages"] if s["stage"] == "captions"][0]
+
+    # Modifying SRT must invalidate caption stage hash
+    srt_p.write_text("1\n00:00:00,200 --> 00:00:02,000\nUpdated line\n更新后的字幕\n", encoding="utf-8")
+    r_res2 = _run_tool("render", [str(proj_p), "--cache-dir", str(cache_dir), "--overwrite"])
+    second_cap_stage = [s["output"] for s in r_res2["stages"] if s["stage"] == "captions"][0]
+    assert first_cap_stage != second_cap_stage
 
 
 def test_standalone_skill_copy_works(tmp_path: Path) -> None:

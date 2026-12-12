@@ -47,7 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--karaoke", action="store_true", help="Enable word-by-word karaoke highlight (with --words)")
     ap.add_argument("--font", help="Override subtitle font name (default Microsoft YaHei)")
     ap.add_argument("--size", type=int, help="Override primary font size")
-    ap.add_argument("--margin-v", type=int, help="Override vertical bottom margin")
+    ap.add_argument("--position", choices=["bottom", "top", "middle"], default="bottom",
+                    help="Subtitle placement (default bottom; use top to avoid lower-thirds)")
+    ap.add_argument("--margin-v", type=int, help="Override vertical margin")
     ap.add_argument("--crf", type=int, default=18, help="Quality CRF/CQ when burning (default 18)")
     ap.add_argument("--preset", default="medium", help="Encoder preset when burning (default medium)")
     add_common_flags(ap)
@@ -94,7 +96,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ass_path = Path(args.ass)
             else:
                 styles = read_json(assets_dir() / "styles" / "bilingual_default.json")
-                style_cfg = styles["vertical"] if vh > vw else styles["default"]
+                is_vertical = vh > vw
+                style_cfg = styles["vertical"] if is_vertical else styles["default"]
+                ref_h = 1920.0 if is_vertical else 1080.0
+                scale = max(0.55, min(2.2, vh / ref_h))
+
+                base_font_size = int(style_cfg.get("font_size", 48))
+                base_sec_size = int(style_cfg.get("secondary_font_size", 36))
+                base_mv = 52 if args.position == "top" else int(style_cfg.get("margin_v", 80))
+                base_mlr = int(style_cfg.get("margin_lr", 60))
+
+                font_size = args.size or max(18, int(round(base_font_size * scale)))
+                sec_size = max(14, int(round(font_size * (base_sec_size / max(1, base_font_size))))) if args.size else max(14, int(round(base_sec_size * scale)))
+                margin_v = args.margin_v if args.margin_v is not None else max(16, int(round(base_mv * scale)))
+                margin_lr = max(20, int(round(base_mlr * scale)))
+
                 cues = read_srt(args.srt)
                 words = read_words_json(args.words) if (args.words and args.karaoke) else None
                 ass_text = build_ass_subtitles(
@@ -102,11 +118,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     play_res_x=vw,
                     play_res_y=vh,
                     font_name=args.font or style_cfg.get("font_name", "Microsoft YaHei"),
-                    font_size=args.size or int(style_cfg.get("font_size", 48)),
-                    secondary_font_size=int(style_cfg.get("secondary_font_size", 36)),
-                    margin_v=args.margin_v or int(style_cfg.get("margin_v", 80)),
-                    margin_lr=int(style_cfg.get("margin_lr", 60)),
+                    font_size=font_size,
+                    secondary_font_size=sec_size,
+                    margin_v=margin_v,
+                    margin_lr=margin_lr,
                     max_lines=int(style_cfg.get("max_lines", 2)),
+                    position=args.position,
                     karaoke_words=words,
                     animate=args.animate,
                 )

@@ -89,6 +89,12 @@ def test_dub_timeline_alignment_and_overflow_detection(tmp_path: Path) -> None:
     assert t_res["verified"] is True
     assert t_res["count"] == 3
 
+    # Make cue 1 (0.5-2.0s, next cue at 3.0s => avail=2.45s) slightly longer than strict_dur (1.5s) -> tempo must remain 1.0
+    wav1 = dub_dir / "0001.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=320:sample_rate=24000:duration=1.9", str(wav1)],
+        capture_output=True, check=True,
+    )
     # Make the second WAV artificially longer (2.2s for 0.8s window) to exercise tempo fitting + overflow flag
     long_wav = dub_dir / "0002.wav"
     subprocess.run(
@@ -99,11 +105,40 @@ def test_dub_timeline_alignment_and_overflow_detection(tmp_path: Path) -> None:
     dubbed = tmp_path / "dubbed.mp4"
     a_res = _run_tool("align", [
         "dub", str(vid), "--srt", str(srt_p), "--audio-dir", str(dub_dir),
-        "--keep-bg", "--max-tempo", "1.25", "-o", str(dubbed),
+        "--keep-bg", "--bg-duck", "--max-tempo", "1.25", "-o", str(dubbed),
     ])
     assert a_res["verified"] is True
+    assert a_res["aligned"][0]["tempo"] == 1.0
     assert len(a_res["overflow_segments"]) == 1
     assert dubbed.exists()
+
+
+def test_dub_batch_mixing_over_20_cues(tmp_path: Path) -> None:
+    vid = tmp_path / "long_base.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=320x240:r=25:d=12.0",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=12.0",
+            "-c:v", "libx264", "-c:a", "aac", str(vid),
+        ],
+        capture_output=True, check=True,
+    )
+    srt_lines = []
+    for i in range(1, 25):
+        s = (i - 1) * 0.45
+        e = s + 0.4
+        srt_lines.append(f"{i}\n00:00:{s:06.3f}".replace(".", ",") + " --> " + f"00:00:{e:06.3f}".replace(".", ",") + "\n短句\n")
+    srt_p = tmp_path / "many.srt"
+    srt_p.write_text("\n".join(srt_lines), encoding="utf-8")
+
+    dub_dir = tmp_path / "many_dubs"
+    _run_tool("tts", ["--srt", str(srt_p), "--provider", "mock", "--provider-mode", "direct", "-o", str(dub_dir)])
+    out = tmp_path / "many_dubbed.mp4"
+    res = _run_tool("align", ["dub", str(vid), "--srt", str(srt_p), "--audio-dir", str(dub_dir), "-o", str(out)])
+    assert res["verified"] is True
+    assert len(res["aligned"]) == 24
+    assert out.exists()
 
 
 def test_forced_text_alignment_with_words_json(tmp_path: Path) -> None:

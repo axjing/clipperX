@@ -200,7 +200,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     fc_parts.append(f"[0:v]trim=start={s:.6f}:end={e:.6f},setpts=PTS-STARTPTS[v{idx}]")
                     concat_inputs.append(f"[v{idx}]")
                 if has_audio:
-                    fc_parts.append(f"[0:a]atrim=start={s:.6f}:end={e:.6f},asetpts=PTS-STARTPTS[a{idx}]")
+                    seg_dur = e - s
+                    declick = ""
+                    if seg_dur >= 0.08:
+                        fade_out_st = max(0.0, seg_dur - 0.01)
+                        declick = f",afade=t=in:d=0.01,afade=t=out:st={fade_out_st:.4f}:d=0.01"
+                    fc_parts.append(f"[0:a]atrim=start={s:.6f}:end={e:.6f},asetpts=PTS-STARTPTS{declick}[a{idx}]")
                     concat_inputs.append(f"[a{idx}]")
 
             n = len(ranges)

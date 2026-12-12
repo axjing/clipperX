@@ -95,10 +95,21 @@ def test_voice_clone_profile_and_tts_worker_lifecycle(tmp_path: Path) -> None:
 
 def test_wrap_cjk_text_no_token_duplication() -> None:
     sys.path.insert(0, str(SCRIPTS_DIR))
-    from _common.srt_io import wrap_cjk_text
+    from _common.srt_io import SubtitleCue, build_ass_subtitles, wrap_cjk_text
 
     text = "It's hard to give advice, at least as hard as to take advice."
     wrapped = wrap_cjk_text(text, max_em=20.0, max_lines=2)
     assert " ".join(wrapped.splitlines()) == text
     assert "hardhard" not in wrapped
+
+    ass = build_ass_subtitles(
+        [SubtitleCue(1, 0.0, 3.0, text, translation="给出建议很难。")],
+        play_res_x=1280,
+        play_res_y=720,
+        font_size=35,
+        secondary_font_size=25,
+        position="top",
+    )
+    assert r"\N{\rTrans}" in ass
+    assert ",8," in ass
 

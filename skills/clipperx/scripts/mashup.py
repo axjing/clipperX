@@ -38,6 +38,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--width", type=int, help="Target width in pixels")
     ap.add_argument("--height", type=int, help="Target height in pixels")
     ap.add_argument("--fit", choices=["pad", "crop", "blur"], default="crop", help="How to fit mismatched aspect ratios (default crop)")
+    ap.add_argument("--crop-anchor", choices=["center", "left", "right", "top", "bottom"], default="center",
+                    help="Framing anchor when --fit crop (default center)")
     ap.add_argument("--fps", type=float, default=30.0, help="Target constant frame rate (default 30)")
     ap.add_argument("--transition", choices=XFADE_CHOICES, default="none", help="Transition between clips (default none)")
     ap.add_argument("--transition-duration", type=float, default=0.5, help="Transition duration in seconds (default 0.5)")
@@ -47,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--broll-audio", choices=["a", "b", "mix"], default="a", help="Audio under B-roll: a (main), b (broll), or mix")
     ap.add_argument("--music", help="Optional background music file mixed under main audio")
     ap.add_argument("--music-volume", type=float, default=-16.0, help="Music gain in dB (default -16)")
+    ap.add_argument("--music-fade-out", type=float, default=2.0, help="Fade-out seconds at end of music (default 2.0, 0 = off)")
     ap.add_argument("--duck", action="store_true", help="Auto-duck background music under speech")
     ap.add_argument("--lufs", type=float, help="Optional integrated loudness target (e.g. -14)")
     ap.add_argument("--crf", type=int, default=18, help="Output CRF/CQ (default 18)")
@@ -108,12 +111,15 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     for i, m in enumerate(metas):
         v = m["video"]
-        fit_f = build_fit_filter(int(v["width"]), int(v["height"]), tw, th, mode=args.fit)
+        fit_f = build_fit_filter(int(v["width"]), int(v["height"]), tw, th, mode=args.fit, crop_anchor=args.crop_anchor)
         fc.append(f"[{i}:v]{fit_f},setpts=PTS-STARTPTS,fps={fps},format=yuv420p[v{i}]")
+        dur = float(m.get("duration") or 1.0)
         if m.get("audio"):
-            fc.append(f"[{i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}]")
+            declick = ""
+            if args.transition == "none" and n > 1 and dur >= 0.08:
+                declick = f",afade=t=in:d=0.01,afade=t=out:st={max(0.0, dur - 0.01):.4f}:d=0.01"
+            fc.append(f"[{i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS{declick}[a{i}]")
         else:
-            dur = float(m.get("duration") or 1.0)
             fc.append(f"anullsrc=r=48000:cl=stereo:d={dur:.4f}[a{i}]")
 
     if n == 1:
@@ -148,7 +154,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         b_end = b_start + b_dur
         bm = probe_media(args.broll)
         bv = bm["video"]
-        bfit = build_fit_filter(int(bv["width"]), int(bv["height"]), tw, th, mode=args.fit)
+        bfit = build_fit_filter(int(bv["width"]), int(bv["height"]), tw, th, mode=args.fit, crop_anchor=args.crop_anchor)
         fc.append(f"[{broll_idx}:v]trim=0:{b_dur:.4f},setpts=PTS-STARTPTS,{bfit},fps={fps},format=yuv420p,setpts=PTS+{b_start:.4f}/TB[brollv]")
         fc.append(f"{v_cur}[brollv]overlay=0:0:enable='between(t,{b_start:.4f},{b_end:.4f})':eof_action=pass[vbr]")
         v_cur = "[vbr]"
@@ -165,9 +171,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 fc.append(f"{a_cur}[brolla]amix=inputs=2:duration=first:normalize=0[abrm]")
             a_cur = "[abrm]"
 
-    # Optional background music + ducking
+    # Optional background music + ducking + fade-out
     if music_idx is not None:
-        fc.append(f"[{music_idx}:a]atrim=0:{max(0.5, total_est):.4f},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={args.music_volume}dB[bgma]")
+        bgm_dur = max(0.5, total_est)
+        bgm_fade = ""
+        if args.music_fade_out and args.music_fade_out > 0 and bgm_dur > 0.2:
+            fd = min(float(args.music_fade_out), bgm_dur * 0.45)
+            bgm_fade = f",afade=t=out:st={max(0.0, bgm_dur - fd):.4f}:d={fd:.4f}"
+        fc.append(
+            f"[{music_idx}:a]atrim=0:{bgm_dur:.4f},aresample=48000,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={args.music_volume}dB{bgm_fade}[bgma]"
+        )
         if args.duck:
             fc.append(f"{a_cur}asplit=2[vo_main][vo_sc]")
             fc.append("[bgma][vo_sc]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=350[bgm_ducked]")

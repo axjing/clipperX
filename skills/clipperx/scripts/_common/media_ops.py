@@ -114,14 +114,23 @@ def build_fit_filter(
     *,
     mode: str = "pad",
     pad_color: str = "black",
+    crop_anchor: str = "center",
 ) -> str:
     """Build FFmpeg video filter chain to fit (src_w, src_h) into (target_w, target_h)."""
     if src_w == target_w and src_h == target_h:
         return "setsar=1"
     if mode == "crop":
+        anchor_coords = {
+            "center": f"crop={target_w}:{target_h}",
+            "left": f"crop={target_w}:{target_h}:0:(ih-{target_h})/2",
+            "right": f"crop={target_w}:{target_h}:iw-{target_w}:(ih-{target_h})/2",
+            "top": f"crop={target_w}:{target_h}:(iw-{target_w})/2:0",
+            "bottom": f"crop={target_w}:{target_h}:(iw-{target_w})/2:ih-{target_h}",
+        }
+        crop_expr = anchor_coords.get(crop_anchor, anchor_coords["center"])
         return (
             f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-            f"crop={target_w}:{target_h},setsar=1"
+            f"{crop_expr},setsar=1"
         )
     if mode == "blur":
         return (

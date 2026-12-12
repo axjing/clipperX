@@ -69,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--min-tempo", type=float, default=0.90, help="Min speech slowdown ratio (default 0.90)")
     ap.add_argument("--keep-bg", action="store_true", help="Mix attenuated original audio under dub track")
     ap.add_argument("--bg-volume", type=float, default=-18.0, help="Original background volume in dB when --keep-bg (default -18)")
+    ap.add_argument("--bg-duck", action="store_true", help="Auto-duck original background audio under dubbing speech (with --keep-bg)")
     # text forced-align options
     ap.add_argument("--script", help="Plain text script file for text alignment")
     ap.add_argument("--words", help="Existing words.json to skip running ASR")
@@ -328,6 +329,70 @@ def _handle_sync(args: argparse.Namespace) -> int:
             safe_remove(tmp_out)
 
 
+def _build_dub_item_plan(
+    items: List[Dict[str, Any]],
+    *,
+    total_dur: float,
+    max_tempo: float,
+    min_tempo: float,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Compute per-cue tempo & delay, borrowing inter-cue gaps before speeding up."""
+    items.sort(key=lambda x: float(x["start"]))
+    aligned_plan: List[Dict[str, Any]] = []
+    overflow_segments: List[Dict[str, Any]] = []
+
+    for idx, item in enumerate(items):
+        start_t = float(item["start"])
+        end_t = float(item["end"])
+        next_start = float(items[idx + 1]["start"]) if idx + 1 < len(items) else total_dur
+        hard_limit = max(end_t, next_start - 0.05)
+        avail_dur = max(0.2, hard_limit - start_t)
+        strict_dur = max(0.2, end_t - start_t)
+
+        actual = float(item.get("actual_duration") or probe_media(item["wav"])["duration"])
+        tempo = 1.0
+        if actual > avail_dur:
+            needed = actual / avail_dur
+            if needed <= max_tempo:
+                tempo = needed
+            else:
+                tempo = max_tempo
+                overflow_segments.append({
+                    "index": item.get("index"),
+                    "start": start_t,
+                    "end": end_t,
+                    "actual_duration": actual,
+                    "available_duration": round(avail_dur, 3),
+                    "needed_tempo": round(needed, 3),
+                })
+        elif actual < strict_dur * min_tempo and min_tempo < 1.0:
+            tempo = max(min_tempo, actual / strict_dur)
+
+        aligned_plan.append({
+            "index": item.get("index"),
+            "wav": item["wav"],
+            "start": start_t,
+            "end": end_t,
+            "tempo": round(tempo, 4),
+            "actual_duration": actual,
+        })
+    return aligned_plan, overflow_segments
+
+
+def _dub_item_filter(in_idx: int, item: Dict[str, Any], *, has_rubberband: bool, out_label: str) -> str:
+    tempo = float(item["tempo"])
+    delay_ms = max(0, int(round(float(item["start"]) * 1000)))
+    filters: List[str] = []
+    if abs(tempo - 1.0) > 0.01:
+        filters.append(f"rubberband=tempo={tempo:.4f}" if has_rubberband else _atempo_chain(tempo))
+    filters.extend([
+        "aresample=48000",
+        "aformat=sample_fmts=fltp:channel_layouts=stereo",
+        f"adelay={delay_ms}|{delay_ms}",
+    ])
+    return f"[{in_idx}:a]{','.join(filters)}{out_label}"
+
+
 def _handle_dub(args: argparse.Namespace) -> int:
     video_p = args.inputs[0]
     v_meta = probe_media(video_p)
@@ -367,93 +432,90 @@ def _handle_dub(args: argparse.Namespace) -> int:
     caps = detect_ffmpeg_capabilities()
     has_rubberband = "rubberband" in set(caps.get("filters", []))
 
-    items.sort(key=lambda x: float(x["start"]))
-    cmd = [*ffmpeg_base(), "-i", video_p]
-    fc: List[str] = []
-    mix_labels: List[str] = []
-    overflow_segments: List[Dict[str, Any]] = []
-    aligned_plan: List[Dict[str, Any]] = []
-
-    for idx, item in enumerate(items):
-        in_idx = idx + 1
-        cmd.extend(["-i", item["wav"]])
-        start_t = float(item["start"])
-        end_t = float(item["end"])
-        next_start = float(items[idx + 1]["start"]) if idx + 1 < len(items) else total_dur
-        hard_limit = max(end_t, next_start - 0.05)
-        avail_dur = max(0.2, hard_limit - start_t)
-        strict_dur = max(0.2, end_t - start_t)
-
-        actual = float(item.get("actual_duration") or probe_media(item["wav"])["duration"])
-        tempo = 1.0
-        if actual > strict_dur:
-            needed = actual / avail_dur
-            if needed <= args.max_tempo:
-                tempo = max(1.0, actual / max(strict_dur, min(avail_dur, actual)))
-                tempo = min(args.max_tempo, max(needed, actual / strict_dur))
-            else:
-                tempo = args.max_tempo
-                overflow_segments.append({
-                    "index": item.get("index"),
-                    "start": start_t,
-                    "end": end_t,
-                    "actual_duration": actual,
-                    "available_duration": round(avail_dur, 3),
-                    "needed_tempo": round(needed, 3),
-                })
-        elif actual < strict_dur * args.min_tempo and args.min_tempo < 1.0:
-            tempo = max(args.min_tempo, actual / strict_dur)
-
-        delay_ms = max(0, int(round(start_t * 1000)))
-        filters = []
-        if abs(tempo - 1.0) > 0.01:
-            if has_rubberband:
-                filters.append(f"rubberband=tempo={tempo:.4f}")
-            else:
-                filters.append(_atempo_chain(tempo))
-        filters.extend([
-            "aresample=48000",
-            "aformat=sample_fmts=fltp:channel_layouts=stereo",
-            f"adelay={delay_ms}|{delay_ms}",
-        ])
-        lbl = f"[d{idx}]"
-        fc.append(f"[{in_idx}:a]{','.join(filters)}{lbl}")
-        mix_labels.append(lbl)
-        aligned_plan.append({
-            "index": item.get("index"),
-            "start": start_t,
-            "end": end_t,
-            "tempo": round(tempo, 4),
-            "actual_duration": actual,
-        })
-
-    if args.keep_bg and v_meta.get("audio"):
-        fc.append(f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={args.bg_volume}dB[bg]")
-        mix_labels.append("[bg]")
-
-    # Silent base ensures full video duration even past last cue
-    fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.4f}[base]")
-    all_inputs = "[base]" + "".join(mix_labels)
-    n_mix = 1 + len(mix_labels)
-    fc.append(f"{all_inputs}amix=inputs={n_mix}:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+    aligned_plan, overflow_segments = _build_dub_item_plan(
+        items,
+        total_dur=total_dur,
+        max_tempo=args.max_tempo,
+        min_tempo=args.min_tempo,
+    )
+    public_plan = [
+        {k: v for k, v in p.items() if k != "wav"}
+        for p in aligned_plan
+    ]
 
     tmp_out = sibling_temp(out_path, ".mp4")
-    cmd.extend([
-        "-filter_complex", ";".join(fc),
-        "-map", "0:v", "-map", "[aout]",
-        "-c:v", "copy", *audio_encode_args(".mp4"),
-        "-shortest",
-        str(tmp_out),
-    ])
+    temp_files: List[Path] = [tmp_out]
+    BATCH_LIMIT = 20
 
     try:
+        dub_sources: List[str] = []
+        if len(aligned_plan) <= BATCH_LIMIT:
+            cmd = [*ffmpeg_base(), "-i", video_p]
+            fc: List[str] = []
+            mix_labels: List[str] = []
+            for idx, item in enumerate(aligned_plan):
+                cmd.extend(["-i", item["wav"]])
+                lbl = f"[d{idx}]"
+                fc.append(_dub_item_filter(idx + 1, item, has_rubberband=has_rubberband, out_label=lbl))
+                mix_labels.append(lbl)
+            fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.4f}[base]")
+            fc.append(f"[base]{''.join(mix_labels)}amix=inputs={1 + len(mix_labels)}:duration=first:normalize=0[dubbed]")
+        else:
+            # Hierarchical chunk mixing prevents Windows command-line overflow on long videos
+            for b_start in range(0, len(aligned_plan), BATCH_LIMIT):
+                chunk = aligned_plan[b_start : b_start + BATCH_LIMIT]
+                batch_wav = sibling_temp(out_path, f".dubbatch{b_start}.wav")
+                temp_files.append(batch_wav)
+                b_cmd = [*ffmpeg_base()]
+                b_fc: List[str] = []
+                b_lbls: List[str] = []
+                for idx, item in enumerate(chunk):
+                    b_cmd.extend(["-i", item["wav"]])
+                    lbl = f"[d{idx}]"
+                    b_fc.append(_dub_item_filter(idx, item, has_rubberband=has_rubberband, out_label=lbl))
+                    b_lbls.append(lbl)
+                b_fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.4f}[base]")
+                b_fc.append(f"[base]{''.join(b_lbls)}amix=inputs={1 + len(b_lbls)}:duration=first:normalize=0[bout]")
+                b_cmd.extend(["-filter_complex", ";".join(b_fc), "-map", "[bout]", "-c:a", "pcm_s16le", str(batch_wav)])
+                if STATE.dry_run:
+                    STATE.record_command(b_cmd)
+                else:
+                    run_cmd(b_cmd)
+                dub_sources.append(str(batch_wav))
+
+            cmd = [*ffmpeg_base(), "-i", video_p]
+            fc = []
+            mix_labels = []
+            for idx, bw in enumerate(dub_sources):
+                cmd.extend(["-i", bw])
+                mix_labels.append(f"[{idx + 1}:a]")
+            fc.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0[dubbed]")
+
+        if args.keep_bg and v_meta.get("audio"):
+            fc.append(f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={args.bg_volume}dB[bg]")
+            if args.bg_duck:
+                fc.append("[dubbed]asplit=2[dub_main][dub_sc]")
+                fc.append("[bg][dub_sc]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=350[bg_duck]")
+                fc.append("[dub_main][bg_duck]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+            else:
+                fc.append("[dubbed][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+        else:
+            fc.append("[dubbed]alimiter=limit=0.95[aout]")
+
+        cmd.extend([
+            "-filter_complex", ";".join(fc),
+            "-map", "0:v", "-map", "[aout]",
+            "-c:v", "copy", *audio_encode_args(".mp4"),
+            "-shortest",
+            str(tmp_out),
+        ])
+
         if STATE.dry_run:
             STATE.record_command(cmd)
-            safe_remove(tmp_out)
             return emit_result(
                 f"Dry-run: would align {len(items)} dub clip(s) -> {out_path} ({len(overflow_segments)} overflow)",
                 output=out_path,
-                data={"aligned": aligned_plan, "overflow_segments": overflow_segments},
+                data={"aligned": public_plan, "overflow_segments": overflow_segments},
             )
 
         run_cmd(cmd)
@@ -470,11 +532,12 @@ def _handle_dub(args: argparse.Namespace) -> int:
             output=out_path,
             probe=out_meta,
             verified=True,
-            data={"aligned": aligned_plan, "overflow_segments": overflow_segments},
+            data={"aligned": public_plan, "overflow_segments": overflow_segments},
         )
     finally:
-        if tmp_out.exists():
-            safe_remove(tmp_out)
+        for tf in temp_files:
+            if tf.exists():
+                safe_remove(tf)
 
 
 def _norm_tokens(text: str) -> List[str]:

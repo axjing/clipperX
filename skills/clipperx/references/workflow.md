@@ -1,5 +1,7 @@
 # Standard Workflows
 
+> **First Principle — Lock the edit before dubbing/subtitling:** Finish `silence` / `cut` / `mashup` timeline edits *before* running `asr`, `translate`, and `tts` whenever possible so subtitle and dub timestamps never drift after re-cuts.
+
 ## 1. Auto-Cut from Speech (ASR -> Review/Filter -> Cut)
 
 1. Transcribe with VAD and word timings:

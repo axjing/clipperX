@@ -45,10 +45,10 @@ All scripts support `--json`, `--json-brief`, `--dry-run`, `--overwrite`, `--tim
 | `<skill-dir>/scripts/cut.py` | Cut or keep clips via timestamps, SRT, MD, or words | `INPUT [-o OUT] [--segments S \| --srt F --md M \| --words W --word-ranges R] [--accurate]` |
 | `<skill-dir>/scripts/silence.py` | Detect and jump-cut silent pauses; export keep EDL | `INPUT [-o OUT] [--threshold DB] [--min-silence S] [--list] [--edl FILE]` |
 | `<skill-dir>/scripts/scenes.py` | Detect scene cuts, highlight peaks, and music beats | `INPUT [--highlights N] [--target S] [--edl FILE] [--beats JSON]` |
-| `<skill-dir>/scripts/mashup.py` | Join clips with aspect fit, xfade, B-roll, and BGM ducking | `INPUTS... [-o OUT] [--aspect 9:16] [--fit crop\|pad\|blur] [--transition T] [--broll B --broll-at T] [--music M --duck] [--lufs -14]` |
+| `<skill-dir>/scripts/mashup.py` | Join clips with aspect fit, xfade, B-roll, and BGM ducking | `INPUTS... [-o OUT] [--aspect 9:16] [--fit crop\|pad\|blur] [--crop-anchor center\|left\|right] [--transition T] [--broll B --broll-at T] [--music M --duck] [--lufs -14]` |
 | `<skill-dir>/scripts/asr.py` | VAD + Whisper speech-to-text (SRT, words.json, MD) | `INPUT [-o SRT] [--engine auto\|faster-whisper\|openai-whisper] [--model base] [--language zh] [--vad] [--words] [--md]` |
 | `<skill-dir>/scripts/translate.py` | Translate SRT into bilingual or target subtitles | `SRT [-o OUT] [--backend hunyuan\|openai\|deepl\|google\|local\|mock] [--target zh] [--target-only] [--glossary JSON]` |
-| `<skill-dir>/scripts/caption.py` | Wrap CJK/Latin text and burn or soft-mux subtitles | `VIDEO (--srt SRT \| --ass ASS) [-o OUT] [--mode burn\|mux] [--animate pop] [--karaoke --words JSON]` |
+| `<skill-dir>/scripts/caption.py` | Wrap CJK/Latin text and burn or soft-mux subtitles | `VIDEO (--srt SRT \| --ass ASS) [-o OUT] [--mode burn\|mux] [--position bottom\|top\|middle] [--animate pop] [--karaoke --words JSON]` |
 | `<skill-dir>/scripts/voice_clone.py` | Extract 3-10s clean voice reference and save profile | `INPUT --name NAME [--duration 6] [--ref-text TXT \| --asr] [--list]` |
 | `<skill-dir>/scripts/tts.py` | Autoregressive TTS & voice cloning (single or SRT batch) | `(--text TXT \| --srt SRT) [-o OUT] [--voice NAME] [--provider qwen3_tts\|indextts2\|cosyvoice\|openai_compat\|mock] [--instruct TXT]` |
 | `<skill-dir>/scripts/align.py` | Sync AV tracks, fit TTS dubs, or force-align script | `(sync REF SEC \| dub VIDEO --srt SRT --audio-dir DIR \| text AUDIO --script TXT) [-o OUT]` |
@@ -62,9 +62,10 @@ All scripts support `--json`, `--json-brief`, `--dry-run`, `--overwrite`, `--tim
 1. **Probe first** (`probe.py`): base plans on measured duration, resolution, FPS, and VFR flags.
 2. **Dry-run complex jobs** (`--dry-run --json`): inspect planned commands before writing multi-step outputs.
 3. **Prefer lossless**: `cut.py` uses `-c copy` by default; pass `--accurate` for frame-exact cuts.
-4. **Standard chain**: `cut / silence` -> `asr` -> `translate` -> `voice_clone / tts` -> `align` -> `mashup` -> `caption` -> `check` -> `look`.
-5. **Verify & visually inspect**: verify `"verified": true` in JSON and inspect `look.py` contact sheets after visual/caption edits.
-6. **Decision boundary**: Scripts execute deterministically and measure output; the agent/user chooses cut points, wording, voices, and styles. Never overwrite a source input file.
+4. **Lock timeline before dubbing/subtitling**: Finish `cut` / `silence` / `mashup` pacing *first* so the timeline does not shift underneath later `asr`, `tts`, and `caption` stages.
+5. **Standard chain**: `cut / silence / mashup` -> `asr` -> `translate` -> `voice_clone / tts` -> `align` -> `caption` -> `check` -> `look`.
+6. **Verify & visually inspect**: verify `"verified": true` in JSON and inspect `look.py` contact sheets after visual/caption edits.
+7. **Decision boundary**: Scripts execute deterministically and measure output; the agent/user chooses cut points, wording, voices, and styles. Never overwrite a source input file.
 
 ## Examples
 

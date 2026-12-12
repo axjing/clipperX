@@ -54,6 +54,16 @@ def _stage_hash(payload: Any) -> str:
     return hashlib.sha256(raw).hexdigest()[:12]
 
 
+def _file_fingerprint(path: Optional[str]) -> Any:
+    if not path:
+        return None
+    p = Path(path)
+    if not p.exists():
+        return {"path": str(path), "missing": True}
+    st = p.stat()
+    return {"path": str(p.resolve()), "size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
@@ -82,7 +92,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for idx, clip in enumerate(clips):
         src = clip["src"]
         if clip.get("in") is not None or clip.get("out") is not None:
-            sig = _stage_hash({"clip": clip, "src": src})
+            sig = _stage_hash({"clip": clip, "src_fp": _file_fingerprint(src)})
             seg_out = str(work_dir / f"clip_{idx}_{sig}{Path(src).suffix or '.mp4'}")
             if not Path(seg_out).exists() or STATE.dry_run:
                 c_argv = [src, "-o", seg_out, "--overwrite"]
@@ -102,7 +112,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # Mashup / normalize stage
     mash_cfg = proj.get("mashup") or {}
-    cur_media = str(work_dir / f"mashup_{_stage_hash({'clips': clip_outputs, 'mashup': mash_cfg})}.mp4")
+    mash_fp = {
+        "clips": [_file_fingerprint(c) for c in clip_outputs],
+        "mashup": mash_cfg,
+        "music_fp": _file_fingerprint(mash_cfg.get("music")),
+        "broll_fp": _file_fingerprint(mash_cfg.get("broll")),
+    }
+    cur_media = str(work_dir / f"mashup_{_stage_hash(mash_fp)}.mp4")
     if len(clip_outputs) > 1 or mash_cfg:
         if not Path(cur_media).exists() or STATE.dry_run:
             m_argv = [*clip_outputs, "-o", cur_media, "--overwrite", "--hw", STATE.hw]
@@ -110,10 +126,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                 m_argv.extend(["--aspect", str(mash_cfg["aspect"])])
             if mash_cfg.get("fit"):
                 m_argv.extend(["--fit", str(mash_cfg["fit"])])
+            if mash_cfg.get("crop_anchor"):
+                m_argv.extend(["--crop-anchor", str(mash_cfg["crop_anchor"])])
             if mash_cfg.get("transition"):
                 m_argv.extend(["--transition", str(mash_cfg["transition"])])
             if mash_cfg.get("music"):
                 m_argv.extend(["--music", str(mash_cfg["music"])])
+            if mash_cfg.get("music_fade_out") is not None:
+                m_argv.extend(["--music-fade-out", str(mash_cfg["music_fade_out"])])
             if mash_cfg.get("duck"):
                 m_argv.append("--duck")
             if mash_cfg.get("lufs") is not None:
@@ -130,7 +150,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Optional silence removal
     sil_cfg = proj.get("silence") or {}
     if sil_cfg.get("enabled"):
-        sil_out = str(work_dir / f"nosilence_{_stage_hash({'in': cur_media, 'sil': sil_cfg})}.mp4")
+        sil_out = str(work_dir / f"nosilence_{_stage_hash({'in': _file_fingerprint(cur_media), 'sil': sil_cfg})}.mp4")
         if not Path(sil_out).exists() or STATE.dry_run:
             s_argv = [
                 cur_media, "-o", sil_out, "--overwrite",
@@ -148,8 +168,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Optional TTS dubbing + alignment
     dub_cfg = proj.get("dub") or {}
     if dub_cfg.get("srt") and dub_cfg.get("voice"):
-        dub_dir = work_dir / f"dub_{_stage_hash(dub_cfg)}"
-        dub_out = str(work_dir / f"dubbed_{_stage_hash({'in': cur_media, 'dub': dub_cfg})}.mp4")
+        dub_fp = {"dub": dub_cfg, "srt_fp": _file_fingerprint(dub_cfg["srt"])}
+        dub_dir = work_dir / f"dub_{_stage_hash(dub_fp)}"
+        dub_out = str(work_dir / f"dubbed_{_stage_hash({'in': _file_fingerprint(cur_media), **dub_fp})}.mp4")
         if not Path(dub_out).exists() or STATE.dry_run:
             t_argv = [
                 "--srt", str(dub_cfg["srt"]),
@@ -167,6 +188,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "dub", cur_media, "--srt", str(dub_cfg["srt"]),
                 "--audio-dir", str(dub_dir), "-o", dub_out, "--overwrite",
             ]
+            if dub_cfg.get("keep_bg"):
+                a_argv.append("--keep-bg")
+            if dub_cfg.get("bg_duck"):
+                a_argv.append("--bg-duck")
             if STATE.dry_run:
                 a_argv.append("--dry-run")
             rc, sub_doc = run_subtool(align_tool, a_argv)
@@ -178,12 +203,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Optional captions
     cap_cfg = proj.get("captions") or {}
     if cap_cfg.get("srt"):
-        cap_out = str(work_dir / f"captioned_{_stage_hash({'in': cur_media, 'cap': cap_cfg})}.mp4")
+        cap_fp = {"in": _file_fingerprint(cur_media), "cap": cap_cfg, "srt_fp": _file_fingerprint(cap_cfg["srt"])}
+        cap_out = str(work_dir / f"captioned_{_stage_hash(cap_fp)}.mp4")
         if not Path(cap_out).exists() or STATE.dry_run:
             cp_argv = [
                 cur_media, "--srt", str(cap_cfg["srt"]), "-o", cap_out, "--overwrite",
                 "--mode", str(cap_cfg.get("mode", "burn")),
                 "--animate", str(cap_cfg.get("animate", "none")),
+                "--position", str(cap_cfg.get("position", "bottom")),
                 "--hw", STATE.hw,
             ]
             if STATE.dry_run:

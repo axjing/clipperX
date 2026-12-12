@@ -187,10 +187,21 @@ def build_ass_subtitles(
     margin_v: int = 80,
     margin_lr: int = 60,
     max_lines: int = 2,
+    position: str = "bottom",
     karaoke_words: Optional[List[Dict[str, Any]]] = None,
     animate: str = "none",
 ) -> str:
-    """Build an ASS subtitle script supporting bilingual lines and optional word-level karaoke."""
+    """Build an ASS subtitle script supporting bilingual lines, placement, and optional karaoke."""
+    if position == "top":
+        align, mv = 8, margin_v
+    elif position == "middle":
+        align, mv = 5, 0
+    else:
+        align, mv = 2, margin_v
+
+    outline_w = round(max(1.2, font_size / 22.0), 2)
+    trans_outline_w = round(max(1.0, secondary_font_size / 20.0), 2)
+
     header = "\n".join([
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -201,8 +212,8 @@ def build_ass_subtitles(
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,{font_name},{font_size},{primary_color},{secondary_color},&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,2.5,1.0,2,{margin_lr},{margin_lr},{margin_v},1",
-        f"Style: Trans,{font_name},{secondary_font_size},{translation_color},{secondary_color},&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,2.0,0.8,2,{margin_lr},{margin_lr},{max(20, margin_v - font_size - 8)},1",
+        f"Style: Default,{font_name},{font_size},{primary_color},{secondary_color},&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline_w},1.0,{align},{margin_lr},{margin_lr},{mv},1",
+        f"Style: Trans,{font_name},{secondary_font_size},{translation_color},{secondary_color},&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,{trans_outline_w},0.8,{align},{margin_lr},{margin_lr},{mv},1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -239,10 +250,12 @@ def build_ass_subtitles(
         else:
             main_rendered = prefix + wrap_cjk_text(main_line, max_em=max_em, max_lines=max_lines).replace("\n", r"\N")
 
-        events.append(f"Dialogue: 1,{s_t},{e_t},Default,,0,0,0,,{main_rendered}")
         if trans_line and trans_line.strip():
             trans_wrapped = wrap_cjk_text(trans_line, max_em=max_em * 1.25, max_lines=max_lines).replace("\n", r"\N")
-            events.append(f"Dialogue: 0,{s_t},{e_t},Trans,,0,0,0,,{trans_wrapped}")
+            combined = f"{main_rendered}\\N{{\\rTrans}}{trans_wrapped}"
+        else:
+            combined = main_rendered
+        events.append(f"Dialogue: 0,{s_t},{e_t},Default,,0,0,0,,{combined}")
 
     return header + "\n" + "\n".join(events) + "\n"
 
