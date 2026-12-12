@@ -1,0 +1,86 @@
+{
+  "default_provider": "qwen3_tts",
+  "worker": {
+    "host": "127.0.0.1",
+    "base_port": 18765,
+    "idle_ttl_seconds": 600,
+    "startup_timeout_seconds": 90
+  },
+  "providers": {
+    "qwen3_tts": {
+      "display_name": "Qwen3-TTS (Autoregressive Zero-Shot + NL Instruct)",
+      "license": "Apache-2.0",
+      "default_model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+      "python_env": "${CLIPPERX_QWEN3_TTS_PYTHON}",
+      "endpoint_env": "CLIPPERX_QWEN3_TTS_ENDPOINT",
+      "capabilities": {
+        "streaming": true,
+        "zero_shot_clone": true,
+        "duration_control": false,
+        "emotion_instruct": true,
+        "languages": ["zh", "en", "ja", "ko", "yue", "de", "fr", "es"]
+      },
+      "notes": "Recommended default for high-naturalness voice cloning and instruction-controlled prosody."
+    },
+    "indextts2": {
+      "display_name": "IndexTTS-2 (Autoregressive Duration-Controlled Dubbing)",
+      "license": "Open-Weight",
+      "default_model": "IndexTeam/IndexTTS-2",
+      "python_env": "${CLIPPERX_INDEXTTS2_PYTHON}",
+      "endpoint_env": "CLIPPERX_INDEXTTS2_ENDPOINT",
+      "capabilities": {
+        "streaming": false,
+        "zero_shot_clone": true,
+        "duration_control": true,
+        "emotion_instruct": true,
+        "languages": ["zh", "en"]
+      },
+      "notes": "Recommended for video dubbing and strict subtitle-window duration matching."
+    },
+    "cosyvoice": {
+      "display_name": "CosyVoice2 / CosyVoice3 (Cross-Lingual Autoregressive)",
+      "license": "Apache-2.0",
+      "default_model": "FunAudioLLM/CosyVoice2-0.5B",
+      "python_env": "${CLIPPERX_COSYVOICE_PYTHON}",
+      "endpoint_env": "CLIPPERX_COSYVOICE_ENDPOINT",
+      "capabilities": {
+        "streaming": true,
+        "zero_shot_clone": true,
+        "duration_control": false,
+        "emotion_instruct": true,
+        "languages": ["zh", "en", "ja", "ko", "yue"]
+      },
+      "notes": "Strong cross-lingual timbre retention and Chinese dialect synthesis."
+    },
+    "openai_compat": {
+      "display_name": "OpenAI-Compatible / Fish-Speech / Custom HTTP TTS",
+      "license": "External",
+      "default_model": "tts-1",
+      "python_env": "",
+      "endpoint_env": "CLIPPERX_TTS_HTTP_ENDPOINT",
+      "capabilities": {
+        "streaming": false,
+        "zero_shot_clone": true,
+        "duration_control": false,
+        "emotion_instruct": false,
+        "languages": ["zh", "en", "ja", "ko"]
+      },
+      "notes": "Connects to any OpenAI /v1/audio/speech or custom Fish-Speech/local REST TTS endpoint."
+    },
+    "mock": {
+      "display_name": "Synthetic Tone Mock TTS (Offline CI / Testing)",
+      "license": "MIT",
+      "default_model": "sine-synth-v1",
+      "python_env": "",
+      "endpoint_env": "",
+      "capabilities": {
+        "streaming": false,
+        "zero_shot_clone": true,
+        "duration_control": true,
+        "emotion_instruct": true,
+        "languages": ["zh", "en", "ja", "ko"]
+      },
+      "notes": "Zero-dependency deterministic audio synthesizer for dry-runs, pipeline tests, and CI."
+    }
+  }
+}

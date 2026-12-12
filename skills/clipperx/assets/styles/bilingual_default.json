@@ -1,0 +1,26 @@
+{
+  "default": {
+    "font_name": "Microsoft YaHei",
+    "font_fallbacks": ["Noto Sans CJK SC", "PingFang SC", "SimHei", "Arial"],
+    "font_size": 52,
+    "secondary_font_size": 38,
+    "primary_color": "&H00FFFFFF",
+    "secondary_color": "&H0000D7FF",
+    "translation_color": "&H00E0E0E0",
+    "outline_color": "&H00101010",
+    "back_color": "&H80000000",
+    "outline": 2.5,
+    "shadow": 1.0,
+    "margin_v": 80,
+    "margin_lr": 60,
+    "max_lines": 2
+  },
+  "vertical": {
+    "font_name": "Microsoft YaHei",
+    "font_size": 48,
+    "secondary_font_size": 36,
+    "margin_v": 270,
+    "margin_lr": 70,
+    "max_lines": 2
+  }
+}

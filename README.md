@@ -1,61 +1,41 @@
 # clipperX
 
-clipperX自动生成视频字幕，可筛选视频片段自动剪辑。
+> **Agent Skill** for **Claude Code, Codex, Antigravity (AGY), Cursor**, and any **MCP** client: automated video editing, mashup, bilingual subtitling, autoregressive TTS voice cloning, and audio-video track alignment.
 
-## 使用方法
+`clipperX` is packaged as a self-contained [Agent Skill (`agentskills.io`)](https://agentskills.io/specification) under [`skills/clipperx/`](skills/clipperx/SKILL.md). Users describe editing goals in **natural language**; the coding agent reads `SKILL.md`, probes real media files, runs deterministic scripts with `--json` verification, and reports measured results.
 
-```
-python main.py test_video.mp4 --cfg=config
-```
+## How It Works
 
-其中config内容包括
+1. **Install the Skill** once for your agents:
+   ```powershell
+   python bin/install.py --all
+   ```
+   This copies [`skills/clipperx/`](skills/clipperx/) into `~/.agents/skills/clipperx`, `~/.claude/skills/clipperx`, `~/.codex/skills/clipperx`, and `~/.cursor/skills/clipperx`, binds the active Python environment (e.g. `conda` `vclip`), and prints the MCP config snippet if you also want MCP tools.
+2. **Talk to your agent naturally**:
+   - *"把 `data/demo.mp4` 剪掉超过 0.8 秒的停顿，转录成中英双语字幕并烧录导出为抖音竖屏。"*
+   - *"提取这段演讲的干净人声克隆音色，用中文重新配音并对齐原视频时间轴。"*
+   - *"Sync `cam.mp4` with external `lav.wav`, fix clock drift, and mash up with B-roll and auto-ducked BGM."*
 
-```yaml
-# ./caches/config.yaml
-encoding: UTF-8     # 默认输出编码是 `utf-8`. 确保你的编辑器也使用了 `utf-8` 解码。你可以通过 `--encoding` 指定其他编码格式。但是需要注意生成字幕文件和使用字幕文件剪辑时的编码格式需要一致。例如使用 `gbk`。
-device: cpu         # choices=["cpu", "cuda"]
-use_VAD: auto       # ["1", "0", "auto"] If or not use VAD"
-force_write: False  #  Force write even if files exist
-bitrate: 10m        # The bitrate to export the cutted video, such as 10m, 1m, or 500k 默认视频比特率是 `--bitrate 10m`，你可以根据需要调大调小
-prompt: Hello       # initial prompt feed into whisper
-whisper_model: turbo # choices=["tiny", "base", "small", "medium", "large", "large-v2"]  help="The whisper model used to transcribe." 默认是 `small`。更好的模型是 `medium` 和 `large`，但推荐使用 GPU 获得更好的速度。也可以使用更快的 `tiny` 和 `base`，但转录质量会下降。
-language: zh        # choices=["zh", "en"], help="The output language of transcription"
-cut_mode: cut       # choices=["transcribe","cut", "daemon","to_md","srt_to_compact"],
-                        # transcribe 转录视频生成 `.srt` 和 `.md` 文件的字幕
-                        # cut 如果不习惯 Markdown 格式文件，你也可以直接在 `srt` 文件里删除不要的句子，在剪切时不传入 `md` 文件名
-                        # to_md 如果仅有 `srt` 文件，编辑不方便可以使用如下命令生成 `md` 文件，然后编辑 `md` 文件即可，但此时会完全对照 `srt` 生成，不会出现 `no speech` 等提示文本。
-                        # srt_to_compact 解决 `srt` 里面空行太多。你可以使用 `python main.py -s test_video.srt` 来生成一个紧凑些的版本 `test_video_compact.srt` 方便编辑，编辑完成后，`python main.py -s test_video_compact.srt` 转回正常格式。
-```
+## Core Capabilities
 
-### 操作步骤
+- **Auto-Editing & Mashup**: Lossless `-c copy` / frame-accurate `cut.py`, silence jump-cut (`silence.py`), scene & beat detection (`scenes.py`), multi-clip aspect/FPS normalization, `xfade` transitions, B-roll cutaways, BGM auto-ducking (`mashup.py`), and cached `project.json` rendering (`render.py`).
+- **Auto-Subtitles & Translation**: Silero-VAD + Whisper/Faster-Whisper ASR with word-level `words.json` (`asr.py`), unified translation via `Hunyuan-MT-7B`, OpenAI-compatible LLMs, DeepL, or Google (`translate.py`), plus CJK-aware ASS karaoke & bilingual subtitle burning/muxing (`caption.py`).
+- **Autoregressive TTS & Voice Cloning**: Clean 3–10s reference extraction (`voice_clone.py`), pluggable autoregressive TTS adapters (`qwen3_tts`, `indextts2`, `cosyvoice`, `openai_compat`, `mock`) with an auto-managed, idle-TTL local GPU worker (`tts.py`).
+- **Audio-Video Track Alignment**: FFT cross-correlation multi-track sync with drift correction, pitch-preserving `librubberband`/`atempo` dubbing alignment, and forced script-to-audio alignment (`align.py`).
+- **Verification & Visual Inspection**: SPEC contract (`_contract.py`), capability `doctor`, platform compliance checks (`check.py`), and contact-sheet rendering (`look.py`).
 
-1. 设置`./caches/config.yaml`中配置参数
-2. 设置`./caches/config.yaml`中配置参数**cut_mode: transcribe** ，识别视频字幕，并保存字幕为`.srt` 和 `.md`
+## Requirements
 
-```
-python main.py E:\ArtLife\JVideoClips\202112052123.mp4 --cfg=config
-```
+- **Python 3.10+** and **FFmpeg / FFprobe 6.1+** on `PATH` (core editing, alignment, contract, and MCP server use Python standard library only).
+- Optional GPU environment (e.g. `conda activate vclip`) for local Whisper ASR, `Hunyuan-MT-7B`, and autoregressive TTS (`qwen-tts`, `indextts`, `cosyvoice`).
+- On mainland China networks when fetching HuggingFace weights, set:
+  ```powershell
+  $env:HF_ENDPOINT = "https://hf-mirror.com"
+  ```
 
-3. 从识别的字幕中删除需要剪辑掉的的字幕
-4. 设置`./caches/config.yaml`中配置参数**cut_mode: cut** ，识别视频字幕，并保存字幕为`.srt` 和 `.md`
+## Documentation
 
-```
-python main.py E:\ArtLife\JVideoClips\202112052123.mp4 --cfg=config
-```
-
-## 常见问题
-
-### ffmpeg未安装
-
-```sh
-scoop install ffmpeg    # for win
-```
-
-并将`C:\Users\xxxx\scoop\apps\ffmpeg\6.0\bin`添加到环境变量
-
-其他系统一样
-
-## 参考项目
-
-- [Whisper](https://github.com/openai/whisper.git)
-- [autocut](https://github.com/mli/autocut.git)
+- [skills/clipperx/SKILL.md](skills/clipperx/SKILL.md) — Core Agent Skill entrypoint
+- [skills/clipperx/references/workflow.md](skills/clipperx/references/workflow.md) — End-to-end pipelines
+- [skills/clipperx/references/tts-and-cloning.md](skills/clipperx/references/tts-and-cloning.md) — Autoregressive TTS & worker configuration
+- [skills/clipperx/references/alignment.md](skills/clipperx/references/alignment.md) — Sync, dubbing fit, and forced alignment

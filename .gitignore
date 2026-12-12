@@ -5,6 +5,7 @@ __pycache__/
 .vscode
 *.jpg
 *.mp4
+data/
 *.txt
 caches/ckpt
 flagged
@@ -69,8 +70,6 @@ db.sqlite3-journal
 # Flask stuff:
 instance/
 .webassets-cache
-./data/*.md
-./data/*.srt
 # Scrapy stuff:
 .scrapy
 
@@ -134,3 +133,61 @@ dmypy.json
 # Pyre type checker
 .pyre/
 log/
+
+# Third-party libraries (ignored & read-only)
+3rdparty/
+
+# Secrets, credentials & local runtime bindings
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*credentials*.json
+*secrets*.json
+runtime.json
+**/runtime.json
+mcp_config*.json
+
+# Agent project-local install targets
+.agents/skills/
+.claude/
+.codex/
+.cursor/
+
+# Personal voice profiles, media inputs/outputs & generated subtitles
+voices/
+dubs/
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.ogg
+*.opus
+*.mov
+*.mkv
+*.avi
+*.webm
+*_sheet.png
+*.srt
+*.ass
+*.vtt
+*.words.json
+!skills/clipperx/assets/**
+
+# Local model weights & caches
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.gguf
+*.onnx
+.hf_cache/
+checkpoints/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
