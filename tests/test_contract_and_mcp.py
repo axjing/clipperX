@@ -97,8 +97,9 @@ def test_runtime_hf_mirror_noproxy_and_ai_python(monkeypatch) -> None:
 
     monkeypatch.setenv("HF_ENDPOINT", "https://hf-mirror.com")
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+    monkeypatch.setenv("CLIPPERX_PYTHON", sys.executable)
     apply_runtime_env()
     import os
     assert "hf-mirror.com" in os.environ["NO_PROXY"]
-    assert resolve_ai_python() is not None
+    assert resolve_ai_python() == sys.executable
 

@@ -23,26 +23,45 @@ TARGETS: Dict[str, Path] = {
 }
 
 
-def _detect_vclip_python() -> str:
+def _find_conda_python(env_name: str) -> Optional[str]:
+    conda_exe = shutil.which("conda")
+    if not conda_exe:
+        return None
+    try:
+        kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "timeout": 5}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run([conda_exe, "env", "list", "--json"], **kwargs)
+        if proc.returncode == 0:
+            target = env_name.strip().lower()
+            for env_dir in json.loads(proc.stdout).get("envs", []):
+                ep = Path(env_dir)
+                if ep.name.lower() == target:
+                    py = ep / ("python.exe" if os.name == "nt" else "bin/python")
+                    if py.is_file():
+                        return str(py)
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_python_exe(explicit_exe: Optional[str], conda_env: Optional[str]) -> str:
+    if explicit_exe:
+        p = Path(explicit_exe)
+        if p.is_file():
+            return str(p.resolve())
+        found = shutil.which(explicit_exe)
+        if found:
+            return found
+        raise SystemExit(f"Specified --python-exe not found: {explicit_exe}")
+    if conda_env:
+        py = _find_conda_python(conda_env)
+        if not py:
+            raise SystemExit(f"Conda environment '{conda_env}' not found via `conda env list --json`.")
+        return py
     env_py = os.environ.get("CLIPPERX_PYTHON")
     if env_py and Path(env_py).is_file():
         return env_py
-    conda_exe = shutil.which("conda")
-    if conda_exe:
-        try:
-            kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "timeout": 5}
-            if os.name == "nt":
-                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            proc = subprocess.run([conda_exe, "env", "list", "--json"], **kwargs)
-            if proc.returncode == 0:
-                for env_dir in json.loads(proc.stdout).get("envs", []):
-                    ep = Path(env_dir)
-                    if ep.name.lower() == "vclip":
-                        py = ep / ("python.exe" if os.name == "nt" else "bin/python")
-                        if py.is_file():
-                            return str(py)
-        except Exception:
-            pass
     return sys.executable
 
 
@@ -95,7 +114,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--dir", help="Install inside a custom parent directory")
     ap.add_argument("--dest", help="Exact destination directory path")
     ap.add_argument("--uninstall", action="store_true", help="Uninstall from selected targets")
-    ap.add_argument("--python-exe", help="Explicit Python executable (defaults to vclip conda env or current python)")
+    ap.add_argument("--python-exe", help="Explicit Python executable (defaults to CLIPPERX_PYTHON or current active Python)")
+    ap.add_argument("--conda-env", help="Optional Conda environment name to bind instead of active Python")
     ap.add_argument("--hf-endpoint", help="Optional HF_ENDPOINT mirror saved in runtime.json (e.g. https://hf-mirror.com)")
     ap.add_argument("--print-mcp", action="store_true", help="Print MCP server configuration JSON")
     args = ap.parse_args(argv)
@@ -123,8 +143,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             sys.stdout.write(f"{'Removed' if removed else 'Not installed'}: {name} ({dest})\n")
         return 0
 
-    ai_py = args.python_exe or _detect_vclip_python()
+    ai_py = _resolve_python_exe(args.python_exe, args.conda_env)
     runtime_cfg: Dict[str, str] = {"python_exe": ai_py}
+    if args.conda_env:
+        runtime_cfg["conda_env"] = args.conda_env
     hf_ep = args.hf_endpoint or os.environ.get("HF_ENDPOINT")
     if hf_ep:
         runtime_cfg["hf_endpoint"] = hf_ep

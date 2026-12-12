@@ -32,7 +32,7 @@ metadata:
 
 - **Core editing & alignment:** Python 3.10+ (stdlib only) and `ffmpeg` / `ffprobe` 6.1+ on `PATH`.
 - **AI capabilities (`asr.py`, `translate.py`, `tts.py`):** Local Whisper (`openai-whisper` / `faster-whisper`), translation (`transformers` for `Hunyuan-MT-7B`, or `OPENAI_API_KEY` / `DEEPL_API_KEY`), and autoregressive TTS (`qwen-tts`, `indextts`, `cosyvoice`, or HTTP endpoint).
-- **Cross-environment resolution:** If invoked from a plain system Python lacking AI libraries, AI scripts automatically re-execute under `CLIPPERX_PYTHON`, `runtime.json`, or the `vclip` conda environment.
+- **Cross-environment resolution:** If invoked from a plain system Python lacking AI libraries, AI scripts automatically re-execute under `CLIPPERX_PYTHON`, `runtime.json`, or `CLIPPERX_CONDA_ENV`.
 - **Diagnostics:** Run `python "<skill-dir>/scripts/_contract.py" doctor --json` when troubleshooting missing binaries, encoders, or AI backends.
 
 ## Available Scripts
@@ -100,7 +100,7 @@ python "<skill-dir>/scripts/align.py" dub source.mp4 --manifest dubs/manifest.js
 | Error | Cause | Solution |
 | --- | --- | --- |
 | `kind: missing_tool` (`ffmpeg` / `ffprobe`) | FFmpeg is not on `PATH` | Install FFmpeg 6.1+ (Windows: `winget install --id Gyan.FFmpeg -e`) and retry `_contract.py doctor`. |
-| Missing `whisper` / `qwen_tts` / `transformers` | Invoked from bare system Python without AI packages | Set `CLIPPERX_PYTHON` or run `python bin/install.py` from the repo to bind the `vclip` environment. |
+| Missing `whisper` / `qwen_tts` / `transformers` | Invoked from bare system Python without AI packages | Set `CLIPPERX_PYTHON` or activate your AI environment and run `python bin/install.py --all` to write `runtime.json`. |
 | `Output path matches input` (`kind: input`) | `-o` points to a source file | Specify a distinct `-o` path; source files are never overwritten. |
 | `overflow_segments` non-empty in `align.py dub` | Translated/dubbed speech exceeds cue duration beyond `--max-tempo` | Shorten the translated cue text or use `--provider indextts2` for duration-controlled synthesis. |
 

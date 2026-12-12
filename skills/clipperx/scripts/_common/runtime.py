@@ -50,7 +50,9 @@ def apply_runtime_env() -> None:
         os.environ["NO_PROXY"] = ",".join(parts)
 
 
-def _find_conda_vclip_python() -> Optional[str]:
+def _find_conda_python(env_name: str) -> Optional[str]:
+    if not env_name:
+        return None
     conda_exe = shutil.which("conda")
     if not conda_exe:
         return None
@@ -61,10 +63,11 @@ def _find_conda_vclip_python() -> Optional[str]:
         proc = subprocess.run([conda_exe, "env", "list", "--json"], **kwargs)
         if proc.returncode != 0:
             return None
+        target = env_name.strip().lower()
         envs = json.loads(proc.stdout).get("envs", [])
         for env_dir in envs:
             ep = Path(env_dir)
-            if ep.name.lower() == "vclip":
+            if ep.name.lower() == target:
                 py = ep / ("python.exe" if os.name == "nt" else "bin/python")
                 if py.is_file():
                     return str(py)
@@ -74,7 +77,7 @@ def _find_conda_vclip_python() -> Optional[str]:
 
 
 def resolve_ai_python() -> Optional[str]:
-    """Locate configured or conda vclip Python executable containing AI libraries."""
+    """Locate configured Python executable containing AI libraries."""
     env_py = os.environ.get("CLIPPERX_PYTHON")
     if env_py and Path(env_py).is_file():
         return env_py
@@ -84,7 +87,10 @@ def resolve_ai_python() -> Optional[str]:
     if cfg_py and Path(cfg_py).is_file():
         return str(cfg_py)
 
-    return _find_conda_vclip_python()
+    conda_env = os.environ.get("CLIPPERX_CONDA_ENV") or cfg.get("conda_env")
+    if conda_env:
+        return _find_conda_python(str(conda_env))
+    return None
 
 
 def has_any_module(modules: Iterable[str]) -> bool:
