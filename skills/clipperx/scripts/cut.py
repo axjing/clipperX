@@ -19,8 +19,10 @@ if str(HERE) not in sys.path:
 from _common.emit import STATE, add_common_flags, apply_common_flags, die, emit_result  # noqa: E402
 from _common.ffmpeg import (  # noqa: E402
     audio_encode_args,
+    detect_ffmpeg_capabilities,
     ffmpeg_base,
     fmt_secs,
+    hdr_tonemap_filter,
     parse_time,
     probe_media,
     run_cmd,
@@ -36,8 +38,21 @@ from _common.io_guard import (  # noqa: E402
     sibling_temp,
     write_text_utf8,
 )
-from _common.media_ops import invert_ranges, merge_ranges, parse_segments_spec, verify_media_output  # noqa: E402
-from _common.srt_io import parse_markdown_selection, read_srt, read_words_json  # noqa: E402
+from _common.media_ops import (  # noqa: E402
+    atempo_chain,
+    invert_ranges,
+    merge_ranges,
+    parse_segments_spec,
+    verify_media_output,
+    write_cmx3600_edl,
+)
+from _common.srt_io import (  # noqa: E402
+    parse_markdown_selection,
+    read_srt,
+    read_words_json,
+    remap_srt_for_ranges,
+    write_srt,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,6 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--words", help="words.json file for word-index or phrase range cutting")
     ap.add_argument("--word-ranges", help="Word index ranges like '0-12,25-40' (with --words)")
     ap.add_argument("--gap-merge", type=float, default=0.5, help="Merge adjacent subtitle segments closer than N seconds (default 0.5)")
+    ap.add_argument("--speed", type=float, default=1.0, help="Playback speed multiplier in [0.25, 4.0] (default 1.0)")
+    ap.add_argument("--lufs", type=float, help="Optional integrated loudness normalization target (e.g. -14 or -16)")
+    ap.add_argument("--srt-map", help="Existing SRT file to re-time onto cut output timeline")
+    ap.add_argument("--srt-out", help="Output path for re-timed companion SRT")
+    ap.add_argument("--cmx-edl", help="Optional path to export standard CMX 3600 EDL for NLE import")
+    ap.add_argument("--no-tonemap", action="store_true", help="Disable automatic HDR->SDR Hable tonemap when re-encoding")
     ap.add_argument("--accurate", action="store_true", help="Force frame/sample-accurate re-encode instead of stream copy")
     ap.add_argument("--crf", type=int, default=18, help="Quality CRF/CQ when re-encoding (default 18)")
     ap.add_argument("--preset", default="medium", help="x264/x265 preset when re-encoding (default medium)")
@@ -119,9 +140,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     apply_common_flags(args)
 
+    if not (0.25 <= float(args.speed) <= 4.0):
+        die("--speed must be within [0.25, 4.0]", kind="input")
+
     out_path = args.output or default_output(args.input, "cut")
     refuse_output_is_input(out_path, [args.input], die)
     check_output_writable(out_path, STATE.overwrite, die, dry_run=STATE.dry_run)
+    if args.srt_out:
+        src_srt_for_map = args.srt_map or args.srt
+        if not src_srt_for_map:
+            die("--srt-out requires --srt-map (or --srt)", kind="input")
+        refuse_output_is_input(args.srt_out, [src_srt_for_map], die)
+        check_output_writable(args.srt_out, STATE.overwrite, die, dry_run=STATE.dry_run)
 
     meta = probe_media(args.input, check_vfr=not args.accurate)
     total_dur = float(meta.get("duration") or 0.0)
@@ -133,9 +163,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     out_ext = Path(out_path).suffix.lower()
     audio_only_out = out_ext in {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus"}
 
-    accurate = bool(args.accurate or is_vfr or audio_only_out and not has_audio)
+    speed_changed = abs(float(args.speed) - 1.0) > 1e-4
+    hdr_filter = hdr_tonemap_filter(meta.get("video"), enabled=not args.no_tonemap) if not audio_only_out else None
+    accurate = bool(args.accurate or is_vfr or (audio_only_out and not has_audio) or speed_changed or args.lufs is not None or hdr_filter is not None)
     if is_vfr and not args.accurate:
         STATE.note("Source is VFR; switching to accurate re-encode for clean frame timing.")
+    if hdr_filter is not None:
+        STATE.note("HDR source detected; applying automatic Hable HDR->SDR tonemap.")
+    if not accurate and any((e - s) < 3.0 for s, e in ranges):
+        STATE.warn("Lossless copy (-c copy) on short segment(s) < 3s may land between keyframes; pass --accurate for frame-exact cuts.")
 
     tmp_out = sibling_temp(out_path)
     temp_artifacts: List[Path] = [tmp_out]
@@ -211,15 +247,50 @@ def main(argv: Optional[List[str]] = None) -> int:
             n = len(ranges)
             v_flag = 1 if include_video else 0
             a_flag = 1 if has_audio else 0
-            out_maps = ("[vout]" if v_flag else "") + ("[aout]" if a_flag else "")
+            out_maps = ("[vcat]" if v_flag else "") + ("[acat]" if a_flag else "")
             fc_parts.append(f"{''.join(concat_inputs)}concat=n={n}:v={v_flag}:a={a_flag}{out_maps}")
+
+            v_map = "[vcat]"
+            if v_flag:
+                v_post: List[str] = []
+                if speed_changed:
+                    v_post.append(f"setpts=PTS/{float(args.speed):.4f}")
+                if hdr_filter:
+                    v_post.append(hdr_filter)
+                if v_post:
+                    fc_parts.append(f"{v_map}{','.join(v_post)}[vout]")
+                    v_map = "[vout]"
+
+            a_map = "[acat]"
+            if a_flag:
+                a_post: List[str] = []
+                if speed_changed:
+                    caps = detect_ffmpeg_capabilities()
+                    use_rb = "rubberband" in set(caps.get("filters", []))
+                    a_post.append(atempo_chain(float(args.speed), use_rubberband=use_rb))
+                if args.lufs is not None:
+                    a_post.append(f"loudnorm=I={float(args.lufs)}:TP=-1.0:LRA=11")
+                if a_post:
+                    fc_parts.append(f"{a_map}{','.join(a_post)}[aout]")
+                    a_map = "[aout]"
 
             cmd = [*ffmpeg_base(), "-i", args.input, "-filter_complex", ";".join(fc_parts)]
             if v_flag:
-                fps = (meta.get("video") or {}).get("fps") or 30
-                cmd.extend(["-map", "[vout]", *video_encode_args(crf=args.crf, preset=args.preset, hw=STATE.hw), "-r", str(fps)])
+                vmeta = meta.get("video") or {}
+                fps = vmeta.get("fps") or 30
+                cmd.extend([
+                    "-map", v_map,
+                    *video_encode_args(
+                        crf=args.crf,
+                        preset=args.preset,
+                        hw=STATE.hw,
+                        width=int(vmeta.get("width") or 0) or None,
+                        height=int(vmeta.get("height") or 0) or None,
+                    ),
+                    "-r", str(fps),
+                ])
             if a_flag:
-                cmd.extend(["-map", "[aout]", *audio_encode_args(out_ext or ".mp4")])
+                cmd.extend(["-map", a_map, *audio_encode_args(out_ext or ".mp4")])
             cmd.append(str(tmp_out))
             mode = "accurate"
 
@@ -230,12 +301,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if STATE.dry_run:
             safe_remove(tmp_out)
-            est_dur = sum(e - s for s, e in ranges)
+            est_dur = sum(e - s for s, e in ranges) / float(args.speed)
             return emit_result(
                 f"Dry-run: would cut {len(ranges)} segment(s) (~{est_dur:.2f}s) -> {out_path} ({mode})",
                 output=out_path,
                 verified=None,
-                data={"mode": mode, "segments": [{"start": s, "end": e} for s, e in ranges]},
+                data={"mode": mode, "speed": float(args.speed), "segments": [{"start": s, "end": e} for s, e in ranges]},
             )
 
         atomic_replace(tmp_out, out_path)
@@ -247,12 +318,31 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not ok:
             die(f"Verification failed: output '{out_path}' is missing expected streams or empty", kind="verify")
 
+        srt_out_written: Optional[str] = None
+        if args.srt_out:
+            src_srt = args.srt_map or args.srt
+            remapped = remap_srt_for_ranges(read_srt(src_srt), ranges, speed=float(args.speed))
+            write_srt(args.srt_out, remapped)
+            srt_out_written = args.srt_out
+
+        cmx_written: Optional[str] = None
+        if args.cmx_edl:
+            fps = float((meta.get("video") or {}).get("fps") or 30.0)
+            write_cmx3600_edl(args.cmx_edl, ranges, title=Path(args.input).stem, fps=fps)
+            cmx_written = args.cmx_edl
+
         return emit_result(
             f"Cut {len(ranges)} segment(s) ({mode}) -> {out_path} ({out_meta['duration']:.2f}s, {fmt_secs(out_meta['duration'])})",
             output=out_path,
             probe=out_meta,
             verified=True,
-            data={"mode": mode, "segments": [{"start": s, "end": e} for s, e in ranges]},
+            data={
+                "mode": mode,
+                "speed": float(args.speed),
+                "segments": [{"start": s, "end": e} for s, e in ranges],
+                "srt_out": srt_out_written,
+                "cmx_edl": cmx_written,
+            },
         )
     finally:
         for p in temp_artifacts:

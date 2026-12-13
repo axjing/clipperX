@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from _common.dialects import resolve_dialect  # noqa: E402
 from _common.emit import STATE, add_common_flags, apply_common_flags, die, emit_result  # noqa: E402
 from _common.ffmpeg import detect_silences, ffmpeg_base, parse_time, probe_media, run_cmd  # noqa: E402
 from _common.io_guard import cache_dir, read_json, write_json  # noqa: E402
@@ -25,7 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--duration", type=float, default=6.0, help="Target reference length in seconds (3-10s recommended, default 6.0)")
     ap.add_argument("--ref-text", help="Known transcript of the reference clip (improves zero-shot cloning)")
     ap.add_argument("--asr", action="store_true", help="Auto-transcribe the extracted reference clip if --ref-text is omitted")
-    ap.add_argument("--language", help="Optional spoken language hint for --asr (e.g. zh, en)")
+    ap.add_argument("--language", help="Optional spoken language hint for --asr (e.g. zh, en, yue)")
+    ap.add_argument("--dialect", help="Optional Chinese dialect metadata (e.g. yue, sichuan, 粤语, 四川话)")
     ap.add_argument("--model", default="small", help="Whisper model size for --asr (default small)")
     ap.add_argument("--out-dir", help="Optional directory to store voice profile JSON + WAV")
     ap.add_argument("--list", action="store_true", help="List saved speaker profiles")
@@ -123,6 +125,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     pdir.mkdir(parents=True, exist_ok=True)
     run_cmd(cmd)
 
+    d_spec = resolve_dialect(args.dialect) if args.dialect else None
+    dialect_code = d_spec["code"] if d_spec else args.dialect
+
     ref_text = args.ref_text or ""
     if not ref_text and args.asr:
         reexec_rc = maybe_reexec_for_modules(__file__, ("faster_whisper", "whisper"))
@@ -130,7 +135,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             return reexec_rc
         apply_runtime_env()
         from _ai.asr_engine import run_asr
-        asr_res = run_asr(str(wav_out), model_name=args.model, language=args.language, word_timestamps=False)
+        asr_lang = args.language or (d_spec.get("whisper_lang") if d_spec else None)
+        asr_prompt = d_spec.get("whisper_prompt") if d_spec else None
+        asr_t2s = not bool(d_spec and d_spec.get("preserve_traditional"))
+        asr_res = run_asr(
+            str(wav_out),
+            model_name=args.model,
+            language=asr_lang,
+            dialect=dialect_code,
+            prompt=asr_prompt,
+            word_timestamps=False,
+            t2s=asr_t2s,
+        )
         ref_text = " ".join(seg["text"] for seg in asr_res.get("segments", [])).strip()
 
     ref_meta = probe_media(wav_out)
@@ -138,6 +154,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "name": args.name,
         "ref_audio": str(wav_out),
         "ref_text": ref_text,
+        "language": args.language or (d_spec.get("whisper_lang") if d_spec else "zh"),
+        "dialect": dialect_code,
         "duration": ref_meta["duration"],
         "sample_rate": (ref_meta.get("audio") or {}).get("sample_rate"),
         "source": str(Path(args.input).resolve()),

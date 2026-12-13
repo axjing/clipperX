@@ -4,9 +4,9 @@
 
 | Provider | Strengths | License | Key Env Vars |
 |---|---|---|---|
-| `qwen3_tts` | **Default.** 3s zero-shot clone, natural-language emotion/style `--instruct`, strong multilingual quality | Apache 2.0 | `CLIPPERX_QWEN3_TTS_PYTHON`, `CLIPPERX_QWEN3_TTS_ENDPOINT` |
-| `indextts2` | Explicit duration control & timbre/emotion decoupling; best for strict subtitle-window dubbing | Open-Weight | `CLIPPERX_INDEXTTS2_PYTHON`, `CLIPPERX_INDEXTTS2_ENDPOINT`, `CLIPPERX_INDEXTTS2_DIR` |
-| `cosyvoice` | Cross-lingual timbre transfer & Chinese dialects | Apache 2.0 | `CLIPPERX_COSYVOICE_PYTHON`, `CLIPPERX_COSYVOICE_ENDPOINT` |
+| `qwen3_tts` | **Default.** 3s zero-shot clone, natural-language `--instruct`, 9 Chinese dialects (`0.6b` fast / `1.7b` `--quality high`) | Apache 2.0 | `CLIPPERX_QWEN3_TTS_PYTHON`, `CLIPPERX_QWEN3_TTS_ENDPOINT` |
+| `indextts2` | Explicit duration control & timbre/emotion decoupling; best for strict subtitle-window Mandarin/English dubbing | Open-Weight | `CLIPPERX_INDEXTTS2_PYTHON`, `CLIPPERX_INDEXTTS2_ENDPOINT`, `CLIPPERX_INDEXTTS2_DIR` |
+| `cosyvoice` | CosyVoice 3 / 2 cross-lingual timbre transfer & 18+ Chinese dialects (`--dialect`) | Apache 2.0 | `CLIPPERX_COSYVOICE_PYTHON`, `CLIPPERX_COSYVOICE_ENDPOINT` |
 | `openai_compat` | Fish-Speech / OpenAI `/v1/audio/speech` / custom REST server | External | `CLIPPERX_TTS_HTTP_ENDPOINT`, `OPENAI_API_KEY` |
 | `mock` | Zero-dependency synthetic cadence tone for offline tests & CI | MIT | None |
 

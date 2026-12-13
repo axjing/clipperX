@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from _common.emit import die
 from _common.ffmpeg import parse_time, probe_media
+from _common.io_guard import write_text_utf8
 
 
 def parse_segments_spec(spec: str, max_duration: Optional[float] = None) -> List[Tuple[float, float]]:
@@ -144,6 +145,65 @@ def build_fit_filter(
         f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
         f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color={pad_color},setsar=1"
     )
+
+
+def atempo_chain(speed: float, *, use_rubberband: bool = False) -> str:
+    """Build pitch-preserving audio tempo filter chain for any speed in [0.25, 4.0]."""
+    spd = float(speed)
+    if abs(spd - 1.0) < 1e-4:
+        return ""
+    if use_rubberband:
+        return f"rubberband=tempo={spd:.4f}"
+    parts: List[str] = []
+    rem = spd
+    while rem > 2.0 + 1e-6:
+        parts.append("atempo=2.0")
+        rem /= 2.0
+    while rem < 0.5 - 1e-6:
+        parts.append("atempo=0.5")
+        rem /= 0.5
+    parts.append(f"atempo={rem:.4f}")
+    return ",".join(parts)
+
+
+def _fmt_smpte(seconds: float, fps: float = 30.0) -> str:
+    rate = max(1, int(round(fps)))
+    total_frames = max(0, int(round(float(seconds) * rate)))
+    ff = total_frames % rate
+    total_s = total_frames // rate
+    ss = total_s % 60
+    mm = (total_s // 60) % 60
+    hh = total_s // 3600
+    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+
+
+def write_cmx3600_edl(
+    path: str | Path,
+    ranges: List[Tuple[float, float]],
+    *,
+    title: str = "clipperx",
+    fps: float = 30.0,
+    reel: str = "AX",
+) -> Path:
+    """Export standard CMX 3600 EDL compatible with DaVinci Resolve and Premiere Pro."""
+    lines = [
+        f"TITLE: {title}",
+        "FCM: NON-DROP FRAME",
+        "",
+    ]
+    rec_cursor = 0.0
+    for idx, (s, e) in enumerate(ranges, start=1):
+        if e <= s:
+            continue
+        dur = e - s
+        src_in = _fmt_smpte(s, fps)
+        src_out = _fmt_smpte(e, fps)
+        rec_in = _fmt_smpte(rec_cursor, fps)
+        rec_out = _fmt_smpte(rec_cursor + dur, fps)
+        lines.append(f"{idx:03d}  {reel:<8} V     C        {src_in} {src_out} {rec_in} {rec_out}")
+        lines.append(f"{idx:03d}  {reel:<8} AA    C        {src_in} {src_out} {rec_in} {rec_out}")
+        rec_cursor += dur
+    return write_text_utf8(path, "\n".join(lines) + "\n")
 
 
 def verify_media_output(path: str | Path, *, expect_video: bool = False, expect_audio: bool = False) -> Tuple[Dict[str, Any], bool]:

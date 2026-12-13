@@ -177,3 +177,114 @@ def test_standalone_skill_copy_works(tmp_path: Path) -> None:
     _make_clip(vid, dur=1.0)
     p_res = _run_tool("probe", [str(vid)], scripts_dir=copied / "scripts")
     assert p_res["verified"] is True
+
+
+def test_editor_workflow_hdr_speed_srt_edl_broll_beats_box_frame_and_batch(tmp_path: Path) -> None:
+    """Verify P0+P1+P2 video-editor workflow upgrades end-to-end offline."""
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    from _common.srt_io import read_srt
+
+    # 1. HDR synthetic clip -> cut with --speed 1.5, --lufs -16, --srt-map/--srt-out, --cmx-edl
+    hdr_vid = tmp_path / "hdr_src.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-hide_banner", "-nostdin",
+            "-f", "lavfi", "-i", "color=c=white:s=320x240:r=30:d=3.0,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3.0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p10le",
+            "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
+            "-c:a", "aac", "-ac", "2", str(hdr_vid),
+        ],
+        capture_output=True, check=True,
+    )
+    src_srt = tmp_path / "src.srt"
+    src_srt.write_text(
+        "1\n00:00:00,000 --> 00:00:00,800\nIntro line\n\n"
+        "2\n00:00:01,500 --> 00:00:02,700\nKept line\n",
+        encoding="utf-8",
+    )
+    cut_hdr = tmp_path / "hdr_cut.mp4"
+    srt_retimed = tmp_path / "hdr_retimed.srt"
+    cmx_edl = tmp_path / "rough.edl"
+    c_res = _run_tool("cut", [
+        str(hdr_vid), "--segments", "0:01.5-0:03.0", "--speed", "1.5",
+        "--lufs", "-16", "--srt-map", str(src_srt), "--srt-out", str(srt_retimed),
+        "--cmx-edl", str(cmx_edl), "-o", str(cut_hdr),
+    ])
+    assert c_res["verified"] is True
+    assert 0.85 <= c_res["probe"]["duration"] <= 1.25
+    assert c_res["probe"]["video"]["pix_fmt"] == "yuv420p"
+    assert c_res["probe"]["video"]["is_hdr"] is False
+
+    remapped_cues = read_srt(srt_retimed)
+    assert len(remapped_cues) == 1
+    assert remapped_cues[0].text == "Kept line"
+    assert remapped_cues[0].start == 0.0
+    assert 0.75 <= remapped_cues[0].end <= 0.85
+
+    edl_txt = cmx_edl.read_text(encoding="utf-8")
+    assert "TITLE:" in edl_txt and "FCM: NON-DROP FRAME" in edl_txt and "001  AX" in edl_txt
+
+    # 2. Multi-B-roll manifest + BGM start/fade-in + beats-json + boxed ASS + cover frame extraction
+    clip1 = tmp_path / "c1.mp4"
+    clip2 = tmp_path / "c2.mp4"
+    b1 = tmp_path / "b1.mp4"
+    b2 = tmp_path / "b2.mp4"
+    bgm = tmp_path / "music.wav"
+    _make_clip(clip1, dur=2.0, freq=330, color="navy", size="320x240")
+    _make_clip(clip2, dur=2.0, freq=440, color="teal", size="320x240")
+    _make_clip(b1, dur=1.0, freq=660, color="red", size="320x240")
+    _make_clip(b2, dur=1.0, freq=770, color="green", size="320x240")
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=6", str(bgm)],
+        capture_output=True, check=True,
+    )
+    manifest_p = tmp_path / "brolls.json"
+    manifest_p.write_text(json.dumps([
+        {"path": str(b1), "start": "0.1", "duration": 0.6, "audio": "a"},
+        {"path": str(b2), "start": "1.0", "duration": 0.6, "audio": "mix"},
+    ]), encoding="utf-8")
+    beats_p = tmp_path / "beats.json"
+    beats_p.write_text(json.dumps({"beats": [0.2, 1.0, 2.0, 2.9]}), encoding="utf-8")
+
+    mashed = tmp_path / "beat_mash.mp4"
+    m_res = _run_tool("mashup", [
+        str(clip1), str(clip2),
+        "--broll-manifest", str(manifest_p),
+        "--music", str(bgm), "--music-start", "1.0", "--music-fade-in", "0.3", "--music-fade-out", "0.4",
+        "--beats-json", str(beats_p), "-o", str(mashed),
+    ])
+    assert m_res["verified"] is True
+    assert m_res["broll_count"] == 2
+    assert m_res["beat_synced"] is True
+    assert 1.4 <= m_res["probe"]["duration"] <= 2.3
+
+    box_cap = tmp_path / "box_cap.mp4"
+    cap_res = _run_tool("caption", [str(mashed), "--srt", str(srt_retimed), "--style", "box", "-o", str(box_cap)])
+    assert cap_res["verified"] is True
+
+    frame_png = tmp_path / "cover.png"
+    fr_res = _run_tool("look", [str(box_cap), "--frame", "0.3", "-o", str(frame_png)])
+    assert fr_res["verified"] is True
+    assert frame_png.exists() and frame_png.stat().st_size > 200
+
+    # 3. Batch silence mode
+    batch_dir = tmp_path / "batch_in"
+    batch_dir.mkdir()
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-hide_banner", "-nostdin",
+            "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2.8",
+            "-f", "lavfi", "-i", "sine=frequency=520:sample_rate=48000:duration=0.8",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=1.2",
+            "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=0.8",
+            "-filter_complex", "[1:a][2:a][3:a]concat=n=3:v=0:a=1[aout]",
+            "-map", "0:v", "-map", "[aout]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            str(batch_dir / "clip_a.mp4"),
+        ],
+        capture_output=True, check=True,
+    )
+    b_res = _run_tool("batch", [str(batch_dir), "--mode", "silence", "--lufs", "-16"])
+    assert b_res["verified"] is True
+    assert len(b_res["actions"]) == 1
+    assert (batch_dir / "clip_a_nosilence.mp4").exists()

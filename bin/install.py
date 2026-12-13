@@ -75,12 +75,25 @@ def _cache_runtime_path() -> Path:
     return target / "runtime.json"
 
 
-def _copy_skill(dest: Path, runtime_cfg: Dict[str, str]) -> None:
-    if dest.exists() or dest.is_symlink():
-        if dest.is_symlink() or dest.is_file():
+def _remove_skill(dest: Path) -> bool:
+    is_junc = hasattr(os.path, "isjunction") and os.path.isjunction(dest)
+    if is_junc or dest.is_symlink():
+        try:
             dest.unlink()
-        else:
-            shutil.rmtree(dest)
+        except OSError:
+            os.rmdir(dest)
+        return True
+    if dest.is_file():
+        dest.unlink()
+        return True
+    if dest.exists():
+        shutil.rmtree(dest)
+        return True
+    return False
+
+
+def _copy_skill(dest: Path, runtime_cfg: Dict[str, str]) -> None:
+    _remove_skill(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
         SKILL_SRC,
@@ -91,16 +104,6 @@ def _copy_skill(dest: Path, runtime_cfg: Dict[str, str]) -> None:
         json.dumps(runtime_cfg, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-
-
-def _remove_skill(dest: Path) -> bool:
-    if dest.exists() or dest.is_symlink():
-        if dest.is_symlink() or dest.is_file():
-            dest.unlink()
-        else:
-            shutil.rmtree(dest)
-        return True
-    return False
 
 
 def main(argv: Optional[List[str]] = None) -> int:

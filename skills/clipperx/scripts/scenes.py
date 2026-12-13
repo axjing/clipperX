@@ -17,6 +17,7 @@ if str(HERE) not in sys.path:
 from _common.emit import STATE, add_common_flags, apply_common_flags, emit_result  # noqa: E402
 from _common.ffmpeg import probe_media, require_binary, run_cmd  # noqa: E402
 from _common.io_guard import write_json, write_text_utf8  # noqa: E402
+from _common.media_ops import write_cmx3600_edl  # noqa: E402
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,6 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--highlights", type=int, default=0, help="Return top N high-energy segments")
     ap.add_argument("--target", type=float, default=60.0, help="Target total seconds when --highlights > 0 (default 60)")
     ap.add_argument("--edl", help="Write highlight segments as START-END lines")
+    ap.add_argument("--cmx-edl", help="Write highlight/scene segments as CMX 3600 EDL for NLE import")
     ap.add_argument("--beats", help="Detect audio onset/beat timestamps and write beats JSON")
     add_common_flags(ap, include_hw=False, include_overwrite=False)
     return ap
@@ -127,6 +129,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         picks.sort(key=lambda x: x["start"])
         if args.edl and not STATE.dry_run:
             write_text_utf8(args.edl, "\n".join(f"{p['start']:.3f}-{p['end']:.3f}" for p in picks) + "\n")
+
+    if args.cmx_edl and not STATE.dry_run:
+        target_spans = [(float(x["start"]), float(x["end"])) for x in (picks or scenes)]
+        fps = float((meta.get("video") or {}).get("fps") or 30.0)
+        write_cmx3600_edl(args.cmx_edl, target_spans, title=Path(args.input).stem, fps=fps)
 
     if args.beats and not STATE.dry_run:
         write_json(args.beats, {"input": args.input, "beats": beats})

@@ -68,20 +68,25 @@ flowchart TB
 - **Windows AppData 依赖污染**：[`_common/__init__.py`](../skills/clipperx/scripts/_common/__init__.py) 的 `isolate_venv_from_usersite()` 在虚拟/Conda 环境启动时主动剔除 `site.getusersitepackages()`，防止全局 `AppData\Roaming\Python` 下的高版本 `numpy` 覆盖环境内依赖导致 `numba`/`whisper` 崩溃。
 - **镜像与代理冲突防护**：`apply_runtime_env()` 检测到 `HF_ENDPOINT` 指向 `hf-mirror.com` 时自动将 `hf-mirror.com` 加入 `NO_PROXY`，避免本地海外代理触发 GeoIP `308` 跳转回源引起 `huggingface_hub` 元数据校验失败。
 
-### 3.3 剪辑、混剪与缓存管线
-- **无损优先 + 精确防爆音**：[`cut.py`](../skills/clipperx/scripts/cut.py) 单段或同参数多段默认走 `-c copy`；遇到 `--accurate` 或 `detect_vfr()` 检出 VFR 时自动切换恒定帧率（CFR）重编码，并在每段 `>= 0.08s` 的音频头尾施加 `10ms` `afade` 微淡入淡出消除过零点爆音。
-- **混剪与构图控制**：[`mashup.py`](../skills/clipperx/scripts/mashup.py) 支持 `--crop-anchor center|left|right|top|bottom`、统一分辨率与 48kHz 立体声、`xfade`/`acrossfade` 转场、`--broll` 画中画切出、`--music --duck` 侧链自动闪避、`--music-fade-out`（默认 `2.0s` 片尾淡出）及 `--lufs` 响度标准化。
-- **文件指纹缓存**：[`render.py`](../skills/clipperx/scripts/render.py) 通过 `_file_fingerprint()` 记录每个输入视频、`.srt`、BGM、B-roll 的 `(resolved_path, size, mtime_ns)`，确保修改任何素材或字幕后对应阶段立即失效重算。
+### 3.3 剪辑、混剪、色彩与硬件编码管线
+- **无损优先 + 精确防爆音 + 伴生字幕重排**：[`cut.py`](../skills/clipperx/scripts/cut.py) 单段或同参数多段默认走 `-c copy`（对 `< 3s` 短片段会发出非关键帧风险提示）；遇到 `--accurate`、VFR、`--speed`、`--lufs` 或 HDR 源时自动进入精确滤镜管线，并在音频头尾施加 `10ms` `afade` 微淡入淡出。支持 `--speed`（`rubberband` / 链式 `atempo` 保音调变速）、`--lufs`、`--srt-map` / `--srt-out`（[`remap_srt_for_ranges()`](../skills/clipperx/scripts/_common/srt_io.py) 自动重排裁剪+变速后的伴生字幕时间轴）以及 `--cmx-edl`（标准 CMX 3600 EDL）。
+- **HDR 自动色调映射与 `--hw auto` GPU 优先**：[`ffmpeg.py`](../skills/clipperx/scripts/_common/ffmpeg.py) 的 `hdr_tonemap_filter()` 对 PQ/HLG HDR 素材默认注入 `zscale` + Hable `tonemap` 防止压成 `yuv420p` 发灰泛白（支持 `--no-tonemap` 关闭）；`video_encode_args()` 在 `--hw auto` 且分辨率满足硬件编码下限时通过 1 帧探活缓存自动选用 `h264_nvenc` / `h264_qsv`（否则回退 CPU，`--hw none` 强制 CPU）。
+- **混剪、多段 B-Roll 与节拍卡点**：[`mashup.py`](../skills/clipperx/scripts/mashup.py) 支持 `--crop-anchor`、`xfade`/`acrossfade` 转场、`--broll` 与 `--broll-manifest` 批量多段画中画、`--music-start` / `--music-fade-in` / `--music-fade-out` / `--duck`、`--beats-json` / `--beat-sync` 节拍卡点切片及 `--lufs` 响度标准化。
+- **文件指纹缓存**：[`render.py`](../skills/clipperx/scripts/render.py) 通过 `_file_fingerprint()` 记录每个输入视频、`.srt`、BGM、B-roll 的 `(resolved_path, size, mtime_ns)`，确保修改任何素材或字幕后对应阶段立即失效重算；[`batch.py`](../skills/clipperx/scripts/batch.py) 支持 `--mode silence|template` 进行全文件夹批量去停顿与工程模板渲染。
 
-### 3.4 自动字幕、翻译与非重叠 ASS 排版
-- **ASR 与翻译**：[`asr_engine.py`](../skills/clipperx/scripts/_ai/asr_engine.py) 整合 `silero-vad`、OpenCC 繁简转换与 `openai-whisper`/`faster-whisper` 词级时间戳；[`translator_engine.py`](../skills/clipperx/scripts/_ai/translator_engine.py) 统一封装 `Hunyuan-MT-7B`（独立进程运行并在 `cleanup()` 清理 CUDA 缓存，可在有限显存环境下与 TTS 顺畅接力）、OpenAI Compatible LLM、DeepL、Google 与本地/Mock 后端。
+### 3.4 自动字幕、翻译提速与方言全链路支持
+- **ASR 与方言识别**：[`asr_engine.py`](../skills/clipperx/scripts/_ai/asr_engine.py) 优先选用 `faster-whisper`（`CTranslate2`），整合 `silero-vad`（相邻停顿聚合成 `<=28s` 连续语音窗减少碎片重入）、OpenCC（粤语等自动保留地道繁体用字）与 `funasr`（按需支持 `SenseVoiceSmall` / `Fun-ASR` 多方言）；[`dialects.json`](../skills/clipperx/assets/dialects.json) 与 [`dialects.py`](../skills/clipperx/scripts/_common/dialects.py) 统一管理粤语、四川话、上海话/吴语、东北话、闽南话、北京话、陕西话、客家话及藏/维/哈/蒙语的别名与提示映射。
+- **高效翻译与单环境解耦**：[`translator_engine.py`](../skills/clipperx/scripts/_ai/translator_engine.py) 提供三种高速路径：
+  1. `hymt3` / `ollama`（`HyMT3GGUFTranslator`）：通过 `llama_cpp` 或本地 Ollama/OpenAI 兼容端口运行 `tencent/Hy-MT3-1.8B-GGUF`（102 语，完全绕开 `transformers>=5.6` 对主环境 `qwen-tts` 的锁定）；
+  2. `hunyuan`（`HunyuanMTTranslator`）：默认升级为与 `transformers 4.57.x` 零冲突兼容的 `tencent/HY-MT1.5-1.8B`，采用编号批翻 + Left-Padding GPU Tensor Batch 兜底及可选 4-bit 量化；
+  3. `openai` 并发分块（`ThreadPoolExecutor`）+ `apply`（`--translations-json` 宿主智能体直译毫秒导入）+ 基于 SQLite 的跨运行逐句翻译缓存（`_CueTranslationCache`）。
 - **字幕自适应与排版**：
-  - [`caption.py`](../skills/clipperx/scripts/caption.py) 按 `1080p`（横屏）/ `1920p`（竖屏）高度基准等比计算 `font_size`、`secondary_font_size` 与边距，避免 720p 字体过大或 4K 过小；
+  - [`caption.py`](../skills/clipperx/scripts/caption.py) 按 `1080p`（横屏）/ `1920p`（竖屏）高度基准等比计算 `font_size`、`secondary_font_size` 与边距，支持 `--style default|box|minimal`（`box` 使用 `BorderStyle=3` 半透明黑底框遮挡原硬字幕）及 HDR 自动色调映射；
   - [`srt_io.py`](../skills/clipperx/scripts/_common/srt_io.py) 的 `wrap_cjk_text()` 针对中英混排按字符 em 宽度断行且不劈裂英文单词；`build_ass_subtitles()` 通过单条 `Dialogue` 内联 `{\rTrans}` 样式切换，确保 `--position bottom|top|middle` 在任意折行行数下主副字幕**零重叠**。
 
 ### 3.5 自回归 TTS 与可插拔语音克隆架构
-- **参考音色提纯**：[`voice_clone.py`](../skills/clipperx/scripts/voice_clone.py) 利用 `silencedetect` 定位 3–10 秒干净语音段，施加 `highpass=f=80` + `afftdn` 降噪并转为 24kHz 单声道 WAV，可选 `--asr` 生成参考文本，持久化为 `<name>.json` + `<name>.wav`。
-- **可插拔适配器**：[`tts/base.py`](../skills/clipperx/scripts/_ai/tts/base.py) 与 [`tts/adapters.py`](../skills/clipperx/scripts/_ai/tts/adapters.py) 注册了 `qwen3_tts`（默认 `Qwen/Qwen3-TTS-12Hz-0.6B-Base`，Windows 自动适配 `sdpa` 并支持无 `ref_text` 时自动切换 `x_vector_only_mode`）、`indextts2`、`cosyvoice`、`openai_compat` 与 `mock`。
+- **参考音色提纯**：[`voice_clone.py`](../skills/clipperx/scripts/voice_clone.py) 利用 `silencedetect` 定位 3–10 秒干净语音段，施加 `highpass=f=80` + `afftdn` 降噪并转为 24kHz 单声道 WAV，支持记录 `--dialect` 与 `--asr` 参考文本至 `<name>.json`。
+- **可插拔适配器与方言指令**：[`tts/base.py`](../skills/clipperx/scripts/_ai/tts/base.py) 与 [`tts/adapters.py`](../skills/clipperx/scripts/_ai/tts/adapters.py) 注册了 `qwen3_tts`（支持 `0.6b`/`1.7b` 档位切换与 9 大方言指令拼接）、`indextts2`（安全探测并透传 `target_duration` 时长控制）、`cosyvoice`（兼容 `CosyVoice 3 / 2`，按严格 `"You are a helpful assistant. 请用<方言>表达。"` 格式化 `inference_instruct2`）、`openai_compat` 与 `mock`。
 - **自动托管本地 Worker**：[`worker_manager.py`](../skills/clipperx/scripts/_ai/tts/worker_manager.py) 使用纯标准库 `ThreadingHTTPServer` 实现 `auto` 模式按需拉起与跨句复用；后台回收线程持有 `not lock.locked()` 守卫（防止首次拉取模型期间误杀），空闲超过 `--idle-ttl`（默认 600s）自动退出释放显存；每条合成输出均经 `-50 dBFS` 静音守卫校验并支持自动重试。
 
 ### 3.6 音视频轨迹对齐（`align.py`）
@@ -94,4 +99,4 @@ flowchart TB
 ## 4. 安全守卫与验证闭环
 
 - **源文件不可破坏**：所有写操作通过 `refuse_output_is_input()`、`check_output_writable()`、`sibling_temp()` + `atomic_replace()` 保证原子写且不覆盖源素材；`--dry-run` 仅输出规划命令。
-- **质量门禁**：由 `tests/`（17 项 pytest 用例）、`skillevaluator quality-check`（A 级 94.0/100）与 `look.py` 接触表拼图共同构成发布前验证闭环。
+- **质量门禁**：由 `tests/` 自动化测试套件、`skillevaluator quality-check` 与 `look.py` 接触表拼图/单帧提取共同构成发布前验证闭环。

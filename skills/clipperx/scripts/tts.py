@@ -24,6 +24,7 @@ from _ai.tts.worker_manager import (  # noqa: E402
     stop_worker,
     worker_synthesize,
 )
+from _common.dialects import resolve_dialect  # noqa: E402
 from _common.emit import STATE, add_common_flags, apply_common_flags, die, emit_result  # noqa: E402
 from _common.ffmpeg import detect_peak_dbfs, ffmpeg_base, probe_media, run_cmd  # noqa: E402
 from _common.io_guard import (  # noqa: E402
@@ -51,7 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--voice", help="Saved voice profile name or path to voice_profile.json")
     ap.add_argument("--ref-audio", help="Direct path to reference WAV for zero-shot voice cloning")
     ap.add_argument("--ref-text", help="Transcript of --ref-audio")
-    ap.add_argument("--language", default="zh", help="Target speech language (default zh)")
+    ap.add_argument("--language", default="zh", help="Target speech language (default zh, e.g. en, yue)")
+    ap.add_argument("--dialect", help="Chinese dialect style (e.g. yue, sichuan, dongbei, wuu, 粤语, 四川话)")
     ap.add_argument("--instruct", help="Natural-language style/emotion instruction (if supported by provider)")
     ap.add_argument("--speed", type=float, default=1.0, help="Speaking speed multiplier (default 1.0)")
     ap.add_argument("--provider", choices=["qwen3_tts", "indextts2", "cosyvoice", "openai_compat", "mock"],
@@ -59,7 +61,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--provider-mode", choices=["auto", "worker", "direct", "http"], default="auto",
                     help="Execution mode: auto (endpoint/worker/direct), worker, direct, or http")
     ap.add_argument("--endpoint", help="Explicit HTTP endpoint URL for http mode")
-    ap.add_argument("--model", help="Override model ID")
+    ap.add_argument("--model", help="Override model ID (for qwen3_tts supports aliases '0.6b' or '1.7b')")
+    ap.add_argument("--quality", choices=["fast", "high"], default="fast",
+                    help="Model quality tier when --model is omitted (fast=0.6B, high=1.7B for qwen3_tts)")
     ap.add_argument("--idle-ttl", type=int, default=600, help="Auto-shutdown idle worker after N seconds (default 600)")
     ap.add_argument("--max-retries", type=int, default=2, help="Retries if generated WAV is silent (default 2)")
     ap.add_argument("--stop-worker", action="store_true", help="Stop the cached local worker for --provider and exit")
@@ -88,9 +92,10 @@ def _split_long_text(text: str, max_chars: int = 120) -> List[str]:
     return chunks or [clean]
 
 
-def _resolve_voice(args: argparse.Namespace) -> tuple[Optional[str], Optional[str]]:
+def _resolve_voice(args: argparse.Namespace) -> tuple[Optional[str], Optional[str], Optional[str]]:
     ref_audio = args.ref_audio
     ref_text = args.ref_text
+    profile_dialect: Optional[str] = None
     if args.voice:
         vp = Path(args.voice)
         if not vp.exists():
@@ -100,7 +105,8 @@ def _resolve_voice(args: argparse.Namespace) -> tuple[Optional[str], Optional[st
         prof = read_json(vp)
         ref_audio = ref_audio or prof.get("ref_audio")
         ref_text = ref_text or prof.get("ref_text")
-    return ref_audio, ref_text
+        profile_dialect = prof.get("dialect")
+    return ref_audio, ref_text, profile_dialect
 
 
 def _concat_wavs(wav_paths: List[Path], dest_wav: Path) -> None:
@@ -169,9 +175,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.text and not args.srt:
         die("Provide --text or --srt", kind="input")
 
-    ref_audio, ref_text = _resolve_voice(args)
+    ref_audio, ref_text, profile_dialect = _resolve_voice(args)
+    d_spec = resolve_dialect(args.dialect or profile_dialect or (args.language if args.language.lower() == "yue" else None))
+    eff_dialect = d_spec["code"] if d_spec else (args.dialect or profile_dialect)
+
     cfg_doc = read_json(assets_dir() / "tts_providers.json")
     prov_cfg = dict(cfg_doc.get("providers", {}).get(args.provider, {}))
+    eff_model = args.model or (prov_cfg.get("high_quality_model") if args.quality == "high" else None)
+    if args.provider == "indextts2" and eff_dialect and eff_dialect != "mandarin":
+        STATE.warn(f"IndexTTS-2 primarily supports Mandarin/English; consider --provider qwen3_tts or cosyvoice for '{eff_dialect}'.")
 
     endpoint = args.endpoint or (os.environ.get(prov_cfg.get("endpoint_env") or "") or None)
     py_env_raw = prov_cfg.get("python_env") or ""
@@ -225,11 +237,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     text=chunks[0],
                     output_wav=str(out_wav),
                     language=args.language,
+                    dialect=eff_dialect,
                     ref_audio=ref_audio,
                     ref_text=ref_text,
                     instruct=args.instruct,
                     speed=args.speed,
-                    model=args.model,
+                    model=eff_model,
                 )
                 res_info = _synthesize_one(
                     req,
@@ -251,11 +264,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                             text=ch,
                             output_wav=str(part_p),
                             language=args.language,
+                            dialect=eff_dialect,
                             ref_audio=ref_audio,
                             ref_text=ref_text,
                             instruct=args.instruct,
                             speed=args.speed,
-                            model=args.model,
+                            model=eff_model,
                         )
                         _synthesize_one(
                             req,
@@ -298,12 +312,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 text=txt,
                 output_wav=str(wav_p),
                 language=args.language,
+                dialect=eff_dialect,
                 ref_audio=ref_audio,
                 ref_text=ref_text,
                 instruct=args.instruct,
                 speed=args.speed,
                 target_duration=target_dur,
-                model=args.model,
+                model=eff_model,
             )
             info = _synthesize_one(
                 req,
@@ -326,7 +341,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             })
 
         manifest_path = out_dir / "manifest.json"
-        write_json(manifest_path, {"provider": args.provider, "language": args.language, "items": manifest})
+        write_json(manifest_path, {"provider": args.provider, "language": args.language, "dialect": eff_dialect, "items": manifest})
         return emit_result(
             f"Synthesized {len(manifest)} dub clip(s) -> {out_dir}",
             output=str(manifest_path),

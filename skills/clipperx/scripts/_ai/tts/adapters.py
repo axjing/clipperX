@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from _ai.tts.base import BaseTTSProvider, TTSRequest, TTSResult, register_provider
+from _common.dialects import resolve_dialect
 
 
 def _wav_duration(path: str | Path) -> tuple[float, int]:
@@ -148,9 +149,15 @@ class OpenAICompatTTSProvider(BaseTTSProvider):
 
 
 class Qwen3TTSProvider(BaseTTSProvider):
-    """Adapter for Qwen3-TTS autoregressive zero-shot voice cloning & NL instruct."""
+    """Adapter for Qwen3-TTS autoregressive zero-shot voice cloning, NL instruct & dialects."""
 
     name = "qwen3_tts"
+    MODEL_ALIASES = {
+        "0.6b": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+        "fast": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+        "1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+        "high": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    }
 
     def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
         super().__init__(config)
@@ -163,7 +170,12 @@ class Qwen3TTSProvider(BaseTTSProvider):
             "duration_control": False,
             "emotion_instruct": True,
             "languages": ["zh", "en", "ja", "ko", "yue", "de", "fr", "es"],
+            "dialects": ["mandarin", "yue", "sichuan", "beijing", "wuu", "nan", "tianjin", "shaanxi"],
         }
+
+    def _resolve_model_id(self, requested: Optional[str]) -> str:
+        raw = requested or self.config.get("default_model") or "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+        return self.MODEL_ALIASES.get(str(raw).strip().lower(), str(raw))
 
     def _ensure_model(self, model_id: str) -> Any:
         if self._model is not None:
@@ -199,38 +211,55 @@ class Qwen3TTSProvider(BaseTTSProvider):
                 )
         return self._model
 
+    @staticmethod
+    def _merge_dialect_instruct(req: TTSRequest) -> Optional[str]:
+        d_spec = resolve_dialect(req.dialect or (req.language if req.language.lower() == "yue" else None))
+        d_note = (d_spec or {}).get("qwen3_instruct") or ""
+        parts = [p.strip() for p in (d_note, req.instruct or "") if p and p.strip()]
+        return " ".join(parts) if parts else None
+
     def synthesize(self, req: TTSRequest) -> TTSResult:
         import contextlib
+        import inspect
         import sys
         import soundfile as sf  # type: ignore
 
-        model_id = req.model or self.config.get("default_model") or "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+        model_id = self._resolve_model_id(req.model)
         model = self._ensure_model(model_id)
         lang_map = {"zh": "Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "yue": "Chinese"}
         lang = lang_map.get(req.language.lower(), req.language)
+        eff_instruct = self._merge_dialect_instruct(req)
 
         with contextlib.redirect_stdout(sys.stderr):
             if req.ref_audio:
                 has_ref_text = bool(req.ref_text and req.ref_text.strip())
-                wavs, sr = model.generate_voice_clone(
-                    text=req.text,
-                    language=lang,
-                    ref_audio=req.ref_audio,
-                    ref_text=req.ref_text if has_ref_text else None,
-                    x_vector_only_mode=not has_ref_text,
-                )
-            elif req.instruct and hasattr(model, "generate_voice_design"):
+                vc_kwargs: Dict[str, Any] = {
+                    "text": req.text,
+                    "language": lang,
+                    "ref_audio": req.ref_audio,
+                    "ref_text": req.ref_text if has_ref_text else None,
+                    "x_vector_only_mode": not has_ref_text,
+                }
+                if eff_instruct:
+                    try:
+                        sig = inspect.signature(model.generate_voice_clone)
+                        if "instruct" in sig.parameters:
+                            vc_kwargs["instruct"] = eff_instruct
+                    except Exception:
+                        pass
+                wavs, sr = model.generate_voice_clone(**vc_kwargs)
+            elif eff_instruct and hasattr(model, "generate_voice_design"):
                 wavs, sr = model.generate_voice_design(
                     text=req.text,
                     language=lang,
-                    instruct=req.instruct,
+                    instruct=eff_instruct,
                 )
             else:
                 wavs, sr = model.generate_custom_voice(
                     text=req.text,
                     language=lang,
                     speaker=self.config.get("speaker") or "Vivian",
-                    instruct=req.instruct or "",
+                    instruct=eff_instruct or "",
                 )
 
         out_p = Path(req.output_wav)
@@ -291,8 +320,18 @@ class IndexTTS2Provider(BaseTTSProvider):
         return self._engine
 
     def synthesize(self, req: TTSRequest) -> TTSResult:
+        import inspect
+        import sys
+
         if not req.ref_audio:
             raise RuntimeError("IndexTTS-2 requires --ref-audio / --voice reference audio.")
+        if req.dialect:
+            d_spec = resolve_dialect(req.dialect)
+            if d_spec and d_spec["code"] != "mandarin":
+                sys.stderr.write(
+                    f"[clipperx warning] IndexTTS-2 primarily supports Mandarin/English; "
+                    f"for '{d_spec['display_zh']}', prefer --provider qwen3_tts or cosyvoice.\n"
+                )
         eng = self._ensure_engine()
         out_p = Path(req.output_wav)
         out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -304,6 +343,18 @@ class IndexTTS2Provider(BaseTTSProvider):
         if req.instruct:
             kwargs["emo_text"] = req.instruct
             kwargs["use_emo_text"] = True
+        if req.target_duration and req.target_duration > 0.2:
+            try:
+                params = inspect.signature(eng.infer).parameters
+                if "target_duration" in params:
+                    kwargs["target_duration"] = float(req.target_duration)
+                elif "duration" in params:
+                    kwargs["duration"] = float(req.target_duration)
+                elif "max_mel_tokens" in params:
+                    # ~50 mel frames/s with safety headroom
+                    kwargs["max_mel_tokens"] = max(80, min(1815, int(round(req.target_duration * 52))))
+            except Exception:
+                pass
         eng.infer(**kwargs)
         dur, sr = _wav_duration(out_p)
         return TTSResult(
@@ -334,11 +385,24 @@ class CosyVoiceProvider(BaseTTSProvider):
             "duration_control": False,
             "emotion_instruct": True,
             "languages": ["zh", "en", "ja", "ko", "yue"],
+            "dialects": ["mandarin", "yue", "sichuan", "wuu", "nan", "dongbei", "shaanxi", "hakka", "tianjin", "shandong"],
         }
 
     def _ensure_engine(self, model_id: str) -> Any:
         if self._engine is not None:
             return self._engine
+        try:
+            from cosyvoice.cli.cosyvoice import AutoModel as CosyAutoModel  # type: ignore
+            self._engine = CosyAutoModel(model_dir=model_id)
+            return self._engine
+        except ImportError:
+            pass
+        try:
+            from cosyvoice.cli.cosyvoice import CosyVoice3  # type: ignore
+            self._engine = CosyVoice3(model_id)
+            return self._engine
+        except ImportError:
+            pass
         try:
             from cosyvoice.cli.cosyvoice import CosyVoice2  # type: ignore
         except ImportError as exc:
@@ -349,21 +413,46 @@ class CosyVoiceProvider(BaseTTSProvider):
         self._engine = CosyVoice2(model_id)
         return self._engine
 
-    def synthesize(self, req: TTSRequest) -> TTSResult:
-        import torchaudio  # type: ignore
+    @staticmethod
+    def _build_instruct(req: TTSRequest) -> Optional[str]:
+        d_spec = resolve_dialect(req.dialect or (req.language if req.language.lower() == "yue" else None))
+        d_instr = (d_spec or {}).get("cosyvoice_instruct") or ""
+        if d_instr and req.instruct:
+            return f"{d_instr} {req.instruct}".strip()
+        if d_instr:
+            return d_instr
+        if req.instruct:
+            txt = req.instruct.strip()
+            return txt if "You are a helpful assistant." in txt else f"You are a helpful assistant. {txt}"
+        return None
 
+    def synthesize(self, req: TTSRequest) -> TTSResult:
         if not req.ref_audio:
             raise RuntimeError("CosyVoice requires --ref-audio / --voice reference audio.")
-        model_id = req.model or self.config.get("default_model") or "FunAudioLLM/CosyVoice2-0.5B"
+        model_id = req.model or self.config.get("default_model") or "FunAudioLLM/Fun-CosyVoice3-0.5B"
         eng = self._ensure_engine(model_id)
         out_p = Path(req.output_wav)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        chunks = list(eng.inference_zero_shot(req.text, req.ref_text or "", req.ref_audio, stream=False))
+        instruct = self._build_instruct(req)
+        if instruct and hasattr(eng, "inference_instruct2"):
+            chunks = list(eng.inference_instruct2(req.text, instruct, req.ref_audio, stream=False))
+        else:
+            chunks = list(eng.inference_zero_shot(req.text, req.ref_text or "", req.ref_audio, stream=False))
         if not chunks:
             raise RuntimeError("CosyVoice returned zero audio chunks.")
         import torch
         audio = torch.cat([c["tts_speech"] for c in chunks], dim=-1)
-        torchaudio.save(str(out_p), audio, eng.sample_rate)
+        pcm = audio.squeeze().detach().cpu().numpy()
+        try:
+            import soundfile as sf  # type: ignore
+            sf.write(str(out_p), pcm, int(eng.sample_rate))
+        except ImportError:
+            clipped = [max(-32767, min(32767, int(float(x) * 32767))) for x in pcm.tolist()]
+            with wave.open(str(out_p), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(int(eng.sample_rate))
+                wf.writeframes(struct.pack(f"<{len(clipped)}h", *clipped))
         dur, sr = _wav_duration(out_p)
         return TTSResult(
             wav_path=str(out_p),

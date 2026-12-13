@@ -134,6 +134,7 @@ def worker_synthesize(endpoint: str, req: TTSRequest, timeout: int = 600) -> Dic
         "text": req.text,
         "output_wav": req.output_wav,
         "language": req.language,
+        "dialect": req.dialect,
         "ref_audio": req.ref_audio,
         "ref_text": req.ref_text,
         "instruct": req.instruct,

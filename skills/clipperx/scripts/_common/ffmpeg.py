@@ -315,7 +315,11 @@ def detect_ffmpeg_capabilities() -> Dict[str, Any]:
         caps["encoders"] = sorted(found_enc)
 
     f_proc = run_cmd([ffmpeg_exe, "-hide_banner", "-filters"], record=False, check=False, timeout=10)
-    wanted_flt = {"subtitles", "ass", "loudnorm", "xfade", "acrossfade", "sidechaincompress", "rubberband", "scdet", "silencedetect", "volumedetect", "afftdn"}
+    wanted_flt = {
+        "subtitles", "ass", "loudnorm", "xfade", "acrossfade",
+        "sidechaincompress", "rubberband", "scdet", "silencedetect",
+        "volumedetect", "afftdn", "zscale", "tonemap", "acompressor", "highpass", "atempo",
+    }
     if f_proc.returncode == 0:
         found_flt = set()
         for line in f_proc.stdout.splitlines():
@@ -327,6 +331,42 @@ def detect_ffmpeg_capabilities() -> Dict[str, Any]:
     return caps
 
 
+@lru_cache(maxsize=8)
+def _probe_working_hw_encoder(encoder_name: str) -> bool:
+    """Verify a detected hardware encoder actually initializes on this machine."""
+    ffmpeg_exe = shutil.which("ffmpeg")
+    if not ffmpeg_exe:
+        return False
+    cmd = [
+        ffmpeg_exe, "-hide_banner", "-nostdin",
+        "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.04",
+        "-frames:v", "1", "-c:v", encoder_name, "-pix_fmt", "yuv420p",
+        "-f", "null", os.devnull,
+    ]
+    proc = run_cmd(cmd, record=False, check=False, timeout=8)
+    return proc.returncode == 0
+
+
+def hdr_tonemap_filter(video_meta: Optional[Dict[str, Any]], *, enabled: bool = True) -> Optional[str]:
+    """Return an HDR->SDR Hable tonemap filter chain when source is PQ/HLG HDR."""
+    if not enabled or not video_meta or not video_meta.get("is_hdr"):
+        return None
+    caps = detect_ffmpeg_capabilities()
+    flts = set(caps.get("filters", []))
+    if "zscale" not in flts or "tonemap" not in flts:
+        STATE.warn("HDR source detected, but zscale/tonemap filters are unavailable; output may look washed out.")
+        return None
+    trc = str(video_meta.get("color_transfer") or "smpte2084")
+    prim = str(video_meta.get("color_primaries") or "bt2020")
+    raw_space = str(video_meta.get("color_space") or "bt2020nc")
+    space = "bt2020nc" if raw_space in ("bt2020nc", "bt2020_ncl", "") else raw_space
+    return (
+        f"zscale=pin={prim}:min={space}:tin={trc}:rin=tv:t=linear:npl=100,"
+        f"format=gbrpf32le,tonemap=tonemap=hable:desat=0,"
+        f"zscale=t=bt709:m=bt709:p=bt709:r=tv"
+    )
+
+
 def video_encode_args(
     *,
     codec: str = "h264",
@@ -334,13 +374,27 @@ def video_encode_args(
     preset: str = "medium",
     hw: str = "auto",
     pix_fmt: str = "yuv420p",
+    width: Optional[int] = None,
+    height: Optional[int] = None,
 ) -> List[str]:
-    """Select software or hardware video encoder flags."""
+    """Select software or hardware video encoder flags (preferring verified GPU on hw=auto)."""
     caps = detect_ffmpeg_capabilities()
     encoders = set(caps.get("encoders", []))
+    size_ok_for_hw = (width is None or width >= 256) and (height is None or height >= 144)
+
     use_hw = hw
     if use_hw == "auto":
-        use_hw = "none"  # Deterministic CPU default unless user/agent explicitly asks --hw nvenc/qsv
+        if not size_ok_for_hw:
+            use_hw = "none"
+        elif codec in ("hevc", "h265", "libx265"):
+            use_hw = "nvenc" if ("hevc_nvenc" in encoders and _probe_working_hw_encoder("hevc_nvenc")) else "none"
+        else:
+            if "h264_nvenc" in encoders and _probe_working_hw_encoder("h264_nvenc"):
+                use_hw = "nvenc"
+            elif "h264_qsv" in encoders and _probe_working_hw_encoder("h264_qsv"):
+                use_hw = "qsv"
+            else:
+                use_hw = "none"
 
     if codec in ("h264", "libx264"):
         if use_hw == "nvenc" and "h264_nvenc" in encoders:

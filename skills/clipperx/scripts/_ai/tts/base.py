@@ -11,6 +11,7 @@ class TTSRequest:
     text: str
     output_wav: str
     language: str = "zh"
+    dialect: Optional[str] = None
     ref_audio: Optional[str] = None
     ref_text: Optional[str] = None
     instruct: Optional[str] = None

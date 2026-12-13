@@ -15,6 +15,7 @@ from _common.emit import STATE, add_common_flags, apply_common_flags, die, emit_
 from _common.ffmpeg import (  # noqa: E402
     escape_filter_path,
     ffmpeg_base,
+    hdr_tonemap_filter,
     probe_media,
     run_cmd,
     video_encode_args,
@@ -44,12 +45,15 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--mode", choices=["burn", "mux"], default="burn",
                     help="burn (render pixels) or mux (lossless soft subtitle stream)")
     ap.add_argument("--animate", choices=["none", "pop"], default="none", help="Caption entrance animation")
+    ap.add_argument("--style", choices=["default", "box", "minimal"], default="default",
+                    help="Subtitle visual style preset (use 'box' for semi-transparent backdrop over existing text)")
     ap.add_argument("--karaoke", action="store_true", help="Enable word-by-word karaoke highlight (with --words)")
     ap.add_argument("--font", help="Override subtitle font name (default Microsoft YaHei)")
     ap.add_argument("--size", type=int, help="Override primary font size")
     ap.add_argument("--position", choices=["bottom", "top", "middle"], default="bottom",
                     help="Subtitle placement (default bottom; use top to avoid lower-thirds)")
     ap.add_argument("--margin-v", type=int, help="Override vertical margin")
+    ap.add_argument("--no-tonemap", action="store_true", help="Disable automatic HDR->SDR Hable tonemap when burning")
     ap.add_argument("--crf", type=int, default=18, help="Quality CRF/CQ when burning (default 18)")
     ap.add_argument("--preset", default="medium", help="Encoder preset when burning (default medium)")
     add_common_flags(ap)
@@ -98,6 +102,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 styles = read_json(assets_dir() / "styles" / "bilingual_default.json")
                 is_vertical = vh > vw
                 style_cfg = styles["vertical"] if is_vertical else styles["default"]
+                preset_cfg = (styles.get("presets") or {}).get(args.style, {})
                 ref_h = 1920.0 if is_vertical else 1080.0
                 scale = max(0.55, min(2.2, vh / ref_h))
 
@@ -120,6 +125,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                     font_name=args.font or style_cfg.get("font_name", "Microsoft YaHei"),
                     font_size=font_size,
                     secondary_font_size=sec_size,
+                    outline_color=str(preset_cfg.get("outline_color", "&H00101010")),
+                    back_color=str(preset_cfg.get("back_color", "&H80000000")),
+                    border_style=int(preset_cfg.get("border_style", 1)),
+                    outline=preset_cfg.get("outline"),
+                    shadow=preset_cfg.get("shadow"),
                     margin_v=margin_v,
                     margin_lr=margin_lr,
                     max_lines=int(style_cfg.get("max_lines", 2)),
@@ -133,11 +143,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ass_path = ass_tmp
 
             escaped = escape_filter_path(ass_path)
+            hdr_f = hdr_tonemap_filter(v, enabled=not args.no_tonemap)
+            vf_chain = f"{hdr_f},format=yuv420p,ass='{escaped}'" if hdr_f else f"ass='{escaped}'"
             cmd = [
                 *ffmpeg_base(),
                 "-i", args.input,
-                "-vf", f"ass='{escaped}'",
-                *video_encode_args(crf=args.crf, preset=args.preset, hw=STATE.hw),
+                "-vf", vf_chain,
+                *video_encode_args(crf=args.crf, preset=args.preset, hw=STATE.hw, width=vw, height=vh),
                 "-c:a", "copy",
                 str(tmp_out),
             ]

@@ -1,0 +1,169 @@
+{
+  "dialects": {
+    "mandarin": {
+      "display_zh": "普通话",
+      "display_en": "Mandarin Chinese",
+      "aliases": ["zh", "cmn", "普通话", "国语", "中文", "mandarin", "putonghua"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是普通话标准简体中文内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "",
+      "qwen3_instruct": ""
+    },
+    "yue": {
+      "display_zh": "粤语",
+      "display_en": "Cantonese",
+      "aliases": ["yue", "zh-hk", "cantonese", "粤语", "广东话", "廣東話", "白话", "香港话", "港语"],
+      "whisper_lang": "yue",
+      "whisper_prompt": "以下係自然口語粵語內容，保留嘅喺唔佢啲等粵語用字。",
+      "preserve_traditional": true,
+      "funasr_lang": "yue",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用广东话表达。",
+      "qwen3_instruct": "请用自然地道的粤语（广东话）口语表达。"
+    },
+    "sichuan": {
+      "display_zh": "四川话",
+      "display_en": "Sichuanese Mandarin",
+      "aliases": ["sichuan", "sc", "西南官话", "四川话", "川渝", "川话", "重庆话", "成都话", "sichuanese"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是四川话、川渝方言口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用四川话表达。",
+      "qwen3_instruct": "请用自然地道的四川话口语表达。"
+    },
+    "wuu": {
+      "display_zh": "上海话",
+      "display_en": "Shanghainese / Wu",
+      "aliases": ["wuu", "shanghai", "shanghainese", "wu", "上海话", "沪语", "吴语", "苏州话"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是上海话（吴语）口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用上海话表达。",
+      "qwen3_instruct": "请用自然地道的上海话（吴语）口语表达。"
+    },
+    "nan": {
+      "display_zh": "闽南话",
+      "display_en": "Minnan / Hokkien",
+      "aliases": ["nan", "hokkien", "minnan", "taiwanese", "闽南话", "闽南语", "台语", "福建话", "厦门话"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是闽南话（闽南语/台语）口语内容。",
+      "preserve_traditional": true,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用闽南话表达。",
+      "qwen3_instruct": "请用自然地道的闽南话（福建话）口语表达。"
+    },
+    "dongbei": {
+      "display_zh": "东北话",
+      "display_en": "Northeastern Mandarin",
+      "aliases": ["dongbei", "northeastern", "东北话", "东北", "沈阳话", "哈尔滨话"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是东北话口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用东北话表达。",
+      "qwen3_instruct": "请用自然地道的东北话口语表达。"
+    },
+    "beijing": {
+      "display_zh": "北京话",
+      "display_en": "Beijing Mandarin",
+      "aliases": ["beijing", "北京话", "京腔", "京片子"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是北京话口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用北京话表达。",
+      "qwen3_instruct": "请用自然地道的北京话口语表达。"
+    },
+    "shaanxi": {
+      "display_zh": "陕西话",
+      "display_en": "Shaanxi Dialect",
+      "aliases": ["shaanxi", "陕西话", "陕西方言", "关中话", "西安话"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是陕西话口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用陕西话表达。",
+      "qwen3_instruct": "请用自然地道的陕西话口语表达。"
+    },
+    "hakka": {
+      "display_zh": "客家话",
+      "display_en": "Hakka",
+      "aliases": ["hakka", "hak", "客家话", "客语"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是客家话口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用客家话表达。",
+      "qwen3_instruct": "请用自然地道的客家话表达。"
+    },
+    "tianjin": {
+      "display_zh": "天津话",
+      "display_en": "Tianjin Dialect",
+      "aliases": ["tianjin", "天津话"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是天津话口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用天津话表达。",
+      "qwen3_instruct": "请用自然地道的天津话口语表达。"
+    },
+    "shandong": {
+      "display_zh": "山东话",
+      "display_en": "Shandong Dialect",
+      "aliases": ["shandong", "山东话"],
+      "whisper_lang": "zh",
+      "whisper_prompt": "以下是山东话口语内容。",
+      "preserve_traditional": false,
+      "funasr_lang": "zh",
+      "cosyvoice_instruct": "You are a helpful assistant. 请用山东话表达。",
+      "qwen3_instruct": "请用自然地道的山东话表达。"
+    },
+    "bo": {
+      "display_zh": "藏语",
+      "display_en": "Tibetan",
+      "aliases": ["bo", "tibetan", "藏语", "藏文"],
+      "whisper_lang": "bo",
+      "whisper_prompt": "",
+      "preserve_traditional": true,
+      "funasr_lang": "auto",
+      "cosyvoice_instruct": "",
+      "qwen3_instruct": ""
+    },
+    "ug": {
+      "display_zh": "维吾尔语",
+      "display_en": "Uyghur",
+      "aliases": ["ug", "uyghur", "维吾尔语", "维语"],
+      "whisper_lang": "ug",
+      "whisper_prompt": "",
+      "preserve_traditional": true,
+      "funasr_lang": "auto",
+      "cosyvoice_instruct": "",
+      "qwen3_instruct": ""
+    },
+    "kk": {
+      "display_zh": "哈萨克语",
+      "display_en": "Kazakh",
+      "aliases": ["kk", "kazakh", "哈萨克语", "哈语"],
+      "whisper_lang": "kk",
+      "whisper_prompt": "",
+      "preserve_traditional": true,
+      "funasr_lang": "auto",
+      "cosyvoice_instruct": "",
+      "qwen3_instruct": ""
+    },
+    "mn": {
+      "display_zh": "蒙古语",
+      "display_en": "Mongolian",
+      "aliases": ["mn", "mongolian", "蒙古语", "蒙语"],
+      "whisper_lang": "mn",
+      "whisper_prompt": "",
+      "preserve_traditional": true,
+      "funasr_lang": "auto",
+      "cosyvoice_instruct": "",
+      "qwen3_instruct": ""
+    }
+  }
+}

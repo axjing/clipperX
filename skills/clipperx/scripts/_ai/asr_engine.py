@@ -37,6 +37,40 @@ def _load_audio_16k(media_path: str) -> Any:
     return np.frombuffer(proc.stdout, np.int16).flatten().astype(np.float32) / 32768.0
 
 
+def _merge_speech_spans(
+    raw: List[Dict[str, Any]],
+    total_samples: int,
+    sr: int = 16000,
+    *,
+    merge_gap_s: float = 1.2,
+    max_chunk_s: float = 28.0,
+) -> List[Tuple[int, int]]:
+    """Filter tiny bursts, pad edges, and aggregate speech into <=28s Whisper-friendly windows."""
+    if not raw:
+        return [(0, total_samples)]
+
+    filtered = [(int(s["start"]), int(s["end"])) for s in raw if (s["end"] - s["start"]) > sr * 0.6]
+    if not filtered:
+        return [(0, total_samples)]
+
+    padded: List[Tuple[int, int]] = []
+    for i, (s, e) in enumerate(filtered):
+        ns = max(int(s - 0.2 * sr), padded[-1][1] if i > 0 else 0)
+        ne = min(int(e + 0.1 * sr), filtered[i + 1][0] if i + 1 < len(filtered) else total_samples)
+        padded.append((ns, max(ns + 1, ne)))
+
+    gap_samples = int(merge_gap_s * sr)
+    max_samples = int(max_chunk_s * sr)
+    merged: List[Tuple[int, int]] = [padded[0]]
+    for s, e in padded[1:]:
+        prev_s, prev_e = merged[-1]
+        if (s - prev_e) <= gap_samples and (e - prev_s) <= max_samples:
+            merged[-1] = (prev_s, max(prev_e, e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
 def _detect_vad_segments(audio: Any, sr: int = 16000) -> List[Tuple[int, int]]:
     import contextlib
     import sys
@@ -44,33 +78,24 @@ def _detect_vad_segments(audio: Any, sr: int = 16000) -> List[Tuple[int, int]]:
 
     with contextlib.redirect_stdout(sys.stderr):
         torch.hub._validate_not_a_forked_repo = lambda a, b, c: True
-        vad_model, funcs = torch.hub.load(repo_or_dir="snakers4/silero-vad", model="silero_vad", trust_repo=True)
+        try:
+            vad_model, funcs = torch.hub.load(
+                repo_or_dir="snakers4/silero-vad",
+                model="silero_vad",
+                trust_repo=True,
+                skip_validation=True,
+            )
+        except TypeError:
+            vad_model, funcs = torch.hub.load(
+                repo_or_dir="snakers4/silero-vad",
+                model="silero_vad",
+                trust_repo=True,
+            )
         get_speech_timestamps = funcs[0]
         raw = get_speech_timestamps(audio, vad_model, sampling_rate=sr)
     del vad_model
     _cleanup_torch()
-
-    if not raw:
-        return [(0, len(audio))]
-
-    # Filter <1.0s, pad 0.2s head, merge gaps <0.5s
-    filtered = [(int(s["start"]), int(s["end"])) for s in raw if (s["end"] - s["start"]) > sr * 1.0]
-    if not filtered:
-        return [(0, len(audio))]
-
-    padded: List[Tuple[int, int]] = []
-    for i, (s, e) in enumerate(filtered):
-        ns = max(int(s - 0.2 * sr), padded[-1][1] if i > 0 else 0)
-        ne = min(e, filtered[i + 1][0] if i + 1 < len(filtered) else len(audio))
-        padded.append((ns, ne))
-
-    merged: List[Tuple[int, int]] = [padded[0]]
-    for s, e in padded[1:]:
-        if s - merged[-1][1] < int(0.5 * sr):
-            merged[-1] = (merged[-1][0], e)
-        else:
-            merged.append((s, e))
-    return merged
+    return _merge_speech_spans(raw, len(audio), sr)
 
 
 def run_asr(
@@ -79,25 +104,35 @@ def run_asr(
     engine: str = "auto",
     model_name: str = "base",
     language: Optional[str] = None,
+    dialect: Optional[str] = None,
     device: str = "auto",
     use_vad: bool = False,
     prompt: Optional[str] = None,
     word_timestamps: bool = True,
     t2s: bool = True,
+    fast: bool = False,
+    beam_size: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Run local ASR and return {'segments': [...], 'words': [...], 'engine': ..., 'language': ...}."""
     chosen = engine
     if chosen == "auto":
         import importlib.util
-        if importlib.util.find_spec("faster_whisper") is not None:
+        has_fw = importlib.util.find_spec("faster_whisper") is not None
+        has_ow = importlib.util.find_spec("whisper") is not None
+        has_fa = importlib.util.find_spec("funasr") is not None
+        if dialect and dialect not in ("mandarin", "zh") and has_fa:
+            chosen = "funasr"
+        elif has_fw:
             chosen = "faster-whisper"
-        elif importlib.util.find_spec("whisper") is not None:
+        elif has_ow:
             chosen = "openai-whisper"
+        elif has_fa:
+            chosen = "funasr"
         else:
             die(
-                "No local ASR engine installed (tried faster-whisper, openai-whisper).",
+                "No local ASR engine installed (tried faster-whisper, openai-whisper, funasr).",
                 kind="missing_tool",
-                hint="Install openai-whisper or faster-whisper into your Python environment.",
+                hint="Install faster-whisper or openai-whisper (or funasr for dialects) into your Python environment.",
             )
 
     resolved_device = device
@@ -120,6 +155,7 @@ def run_asr(
         t = txt.strip()
         return cc.convert(t) if cc and t else t
 
+    eff_beam = beam_size if beam_size is not None else (1 if fast else 5)
     segments_out: List[Dict[str, Any]] = []
     words_out: List[Dict[str, Any]] = []
     detected_lang = language or "auto"
@@ -135,7 +171,10 @@ def run_asr(
                 language=language,
                 initial_prompt=prompt,
                 vad_filter=use_vad,
+                vad_parameters={"min_silence_duration_ms": 900} if use_vad else None,
                 word_timestamps=word_timestamps,
+                beam_size=eff_beam,
+                condition_on_previous_text=not fast,
             )
             detected_lang = getattr(info, "language", None) or detected_lang
             for s in seg_iter:
@@ -183,6 +222,8 @@ def run_asr(
                         language=language,
                         initial_prompt=prompt,
                         word_timestamps=word_timestamps,
+                        beam_size=eff_beam,
+                        condition_on_previous_text=not fast,
                         verbose=False,
                     )
                 if detected_lang == "auto" and res.get("language"):
@@ -215,6 +256,56 @@ def run_asr(
             "model": model_name,
             "device": resolved_device,
             "language": detected_lang,
+            "segments": segments_out,
+            "words": words_out,
+        }
+
+    if chosen == "funasr":
+        import contextlib
+        import re
+        import sys
+        try:
+            from funasr import AutoModel  # type: ignore
+        except ImportError as exc:
+            die(
+                f"FunASR engine requested but 'funasr' is not installed ({exc}).",
+                kind="missing_tool",
+                hint="Install `funasr` + `modelscope` (or use --engine faster-whisper).",
+            )
+
+        from _common.dialects import resolve_dialect
+        dspec = resolve_dialect(dialect)
+        fa_model = "iic/SenseVoiceSmall" if model_name in ("base", "small", "medium", "sensevoice") else model_name
+        fa_lang = (dspec or {}).get("funasr_lang") or ("yue" if language == "yue" else "auto")
+        audio = _load_audio_16k(media_path)
+        sr = 16000
+        vad_spans = _detect_vad_segments(audio, sr) if use_vad else [(0, len(audio))]
+
+        with contextlib.redirect_stdout(sys.stderr):
+            model = AutoModel(model=fa_model, device=resolved_device, disable_update=True)
+        try:
+            for s_idx, e_idx in vad_spans:
+                st = round(s_idx / sr, 3)
+                ed = round(e_idx / sr, 3)
+                if ed <= st:
+                    continue
+                with contextlib.redirect_stdout(sys.stderr):
+                    res = model.generate(input=audio[s_idx:e_idx], language=fa_lang, use_itn=True)
+                raw_txt = ""
+                if isinstance(res, list) and res:
+                    raw_txt = str(res[0].get("text") or "")
+                clean_txt = re.sub(r"<\|[^>]+\|>", "", raw_txt).strip()
+                if clean_txt:
+                    segments_out.append({"start": st, "end": ed, "text": norm_text(clean_txt)})
+        finally:
+            del model
+            _cleanup_torch()
+
+        return {
+            "engine": "funasr",
+            "model": fa_model,
+            "device": resolved_device,
+            "language": dialect or detected_lang,
             "segments": segments_out,
             "words": words_out,
         }

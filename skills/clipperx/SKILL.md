@@ -37,25 +37,25 @@ metadata:
 
 ## Available Scripts
 
-All scripts support `--json`, `--json-brief`, `--dry-run`, `--overwrite`, `--timeout SECONDS`, and `--hw auto|none|nvenc|qsv`.
+All scripts support `--json`, `--json-brief`, `--dry-run`, `--overwrite`, `--timeout SECONDS`, and `--hw auto|none|nvenc|qsv` (`auto` prefers verified GPU encoders when available; `--hw none` forces CPU).
 
 | Script | Purpose | Arguments |
 | --- | --- | --- |
 | `<skill-dir>/scripts/probe.py` | Inspect streams, FPS, VFR, colour, and audio layout | `INPUT [--vfr] [--json]` |
-| `<skill-dir>/scripts/cut.py` | Cut or keep clips via timestamps, SRT, MD, or words | `INPUT [-o OUT] [--segments S \| --srt F --md M \| --words W --word-ranges R] [--accurate]` |
-| `<skill-dir>/scripts/silence.py` | Detect and jump-cut silent pauses; export keep EDL | `INPUT [-o OUT] [--threshold DB] [--min-silence S] [--list] [--edl FILE]` |
-| `<skill-dir>/scripts/scenes.py` | Detect scene cuts, highlight peaks, and music beats | `INPUT [--highlights N] [--target S] [--edl FILE] [--beats JSON]` |
-| `<skill-dir>/scripts/mashup.py` | Join clips with aspect fit, xfade, B-roll, and BGM ducking | `INPUTS... [-o OUT] [--aspect 9:16] [--fit crop\|pad\|blur] [--crop-anchor center\|left\|right] [--transition T] [--broll B --broll-at T] [--music M --duck] [--lufs -14]` |
-| `<skill-dir>/scripts/asr.py` | VAD + Whisper speech-to-text (SRT, words.json, MD) | `INPUT [-o SRT] [--engine auto\|faster-whisper\|openai-whisper] [--model base] [--language zh] [--vad] [--words] [--md]` |
-| `<skill-dir>/scripts/translate.py` | Translate SRT into bilingual or target subtitles | `SRT [-o OUT] [--backend hunyuan\|openai\|deepl\|google\|local\|mock] [--target zh] [--target-only] [--glossary JSON]` |
-| `<skill-dir>/scripts/caption.py` | Wrap CJK/Latin text and burn or soft-mux subtitles | `VIDEO (--srt SRT \| --ass ASS) [-o OUT] [--mode burn\|mux] [--position bottom\|top\|middle] [--animate pop] [--karaoke --words JSON]` |
-| `<skill-dir>/scripts/voice_clone.py` | Extract 3-10s clean voice reference and save profile | `INPUT --name NAME [--duration 6] [--ref-text TXT \| --asr] [--list]` |
-| `<skill-dir>/scripts/tts.py` | Autoregressive TTS & voice cloning (single or SRT batch) | `(--text TXT \| --srt SRT) [-o OUT] [--voice NAME] [--provider qwen3_tts\|indextts2\|cosyvoice\|openai_compat\|mock] [--instruct TXT]` |
+| `<skill-dir>/scripts/cut.py` | Cut/keep clips, change speed, normalize LUFS, re-time SRT, export CMX EDL | `INPUT [-o OUT] [--segments S \| --srt F --md M \| --words W --word-ranges R] [--speed 1.25] [--lufs -16] [--srt-out OUT.srt] [--cmx-edl OUT.edl] [--no-tonemap] [--accurate]` |
+| `<skill-dir>/scripts/silence.py` | Detect and jump-cut silent pauses; re-time SRT; export EDL / CMX EDL | `INPUT [-o OUT] [--threshold DB] [--min-silence S] [--lufs -16] [--srt-in IN.srt --srt-out OUT.srt] [--list] [--edl FILE] [--cmx-edl FILE]` |
+| `<skill-dir>/scripts/scenes.py` | Detect scene cuts, highlight peaks, and music beats | `INPUT [--highlights N] [--target S] [--edl FILE] [--cmx-edl FILE] [--beats JSON]` |
+| `<skill-dir>/scripts/mashup.py` | Join clips with aspect fit, xfade, B-rolls, beat-sync, and BGM ducking | `INPUTS... [-o OUT] [--aspect 9:16] [--fit crop\|pad\|blur] [--crop-anchor center\|left\|right] [--transition T] [--broll B --broll-at T \| --broll-manifest JSON] [--music M --music-start T --music-fade-in S --duck] [--beat-sync \| --beats-json JSON] [--lufs -14]` |
+| `<skill-dir>/scripts/asr.py` | VAD + Whisper/FunASR speech & dialect transcription (SRT, words.json, MD) | `INPUT [-o SRT] [--engine auto\|faster-whisper\|openai-whisper\|funasr] [--model base] [--language zh] [--dialect 粤语\|sichuan\|...] [--vad] [--fast] [--words] [--md]` |
+| `<skill-dir>/scripts/translate.py` | Translate/adapt SRT into bilingual, target, or dialect subtitles (cached) | `SRT [-o OUT] [--backend hymt3\|hunyuan\|ollama\|openai\|deepl\|google\|apply\|local\|mock] [--target zh\|yue\|bo\|...] [--dialect 四川话\|...] [--translations-json JSON] [--target-only] [--glossary JSON]` |
+| `<skill-dir>/scripts/caption.py` | Wrap CJK/Latin text and burn (with HDR tonemap) or soft-mux subtitles | `VIDEO (--srt SRT \| --ass ASS) [-o OUT] [--mode burn\|mux] [--style default\|box\|minimal] [--position bottom\|top\|middle] [--animate pop] [--karaoke --words JSON] [--no-tonemap]` |
+| `<skill-dir>/scripts/voice_clone.py` | Extract 3-10s clean voice reference and save profile (with dialect tag) | `INPUT --name NAME [--duration 6] [--ref-text TXT \| --asr] [--dialect 粤语\|sichuan\|...] [--list]` |
+| `<skill-dir>/scripts/tts.py` | Autoregressive TTS, voice cloning & dialects (single or SRT batch) | `(--text TXT \| --srt SRT) [-o OUT] [--voice NAME] [--dialect 粤语\|sichuan\|...] [--quality fast\|high] [--provider qwen3_tts\|indextts2\|cosyvoice\|openai_compat\|mock] [--instruct TXT]` |
 | `<skill-dir>/scripts/align.py` | Sync AV tracks, fit TTS dubs, or force-align script | `(sync REF SEC \| dub VIDEO --srt SRT --audio-dir DIR \| text AUDIO --script TXT) [-o OUT]` |
 | `<skill-dir>/scripts/render.py` | Run declarative multi-stage `project.json` with caching | `(PROJECT.json \| --init PATH) [--cache-dir DIR]` |
-| `<skill-dir>/scripts/batch.py` | Batch process or watch a folder of media/checklists | `FOLDER [--mode asr\|cut\|auto] [--watch]` |
+| `<skill-dir>/scripts/batch.py` | Batch process or watch a folder of media/checklists | `FOLDER [--mode asr\|cut\|silence\|template\|auto] [--lufs -16] [--template JSON] [--watch]` |
 | `<skill-dir>/scripts/check.py` | Verify platform specs and black/frozen/silence content | `INPUT [--platform douyin\|bilibili\|tiktok\|reels\|shorts\|youtube\|podcast] [--content]` |
-| `<skill-dir>/scripts/look.py` | Render a tiled contact sheet PNG for visual review | `INPUT [-o PNG] [--tiles 3x2] [--width 480]` |
+| `<skill-dir>/scripts/look.py` | Render tiled contact sheet or extract single cover frame PNG | `INPUT [-o PNG] [--tiles 3x2 --width 480 \| --frame TIMESTAMP]` |
 
 ## Workflow
 
@@ -64,6 +64,7 @@ All scripts support `--json`, `--json-brief`, `--dry-run`, `--overwrite`, `--tim
 3. **Prefer lossless**: `cut.py` uses `-c copy` by default; pass `--accurate` for frame-exact cuts.
 4. **Lock timeline before dubbing/subtitling**: Finish `cut` / `silence` / `mashup` pacing *first* so the timeline does not shift underneath later `asr`, `tts`, and `caption` stages.
 5. **Standard chain**: `cut / silence / mashup` -> `asr` -> `translate` -> `voice_clone / tts` -> `align` -> `caption` -> `check` -> `look`.
+   - *Speed tip for bilingual subtitles*: prefer `--engine faster-whisper`, pass agent-translated JSON via `translate.py --translations-json` (or `--backend hymt3` / batched `hunyuan`), and use `--mode mux` for quick drafts before final `--mode burn --hw auto`.
 6. **Verify & visually inspect**: verify `"verified": true` in JSON and inspect `look.py` contact sheets after visual/caption edits.
 7. **Decision boundary**: Scripts execute deterministically and measure output; the agent/user chooses cut points, wording, voices, and styles. Never overwrite a source input file.
 

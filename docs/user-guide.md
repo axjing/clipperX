@@ -156,18 +156,22 @@ python skills/clipperx/scripts/_contract.py doctor --json
 4. `align.py dub talk.mp4 --manifest ... --keep-bg` 优先借用句间停顿保持自然语速，超长部分使用 `librubberband` 保音调微调并混入 `-18dB` 原音（如需说话时自动压低原音，可加 `--bg-duck`）；
 5. `caption.py` + `check.py --platform bilibili` 完成字幕烧录与平台合规检查。
 
-### 场景 C：多素材竖屏混剪 + B-Roll + 自动闪避 BGM
+### 场景 C：多素材竖屏混剪 + 多段 B-Roll / 节拍卡点 + BGM 切高潮闪避
 > **你对智能体说：**
-> “把 `cam_wide.mp4` 和 `demo.mp4` 按左侧人物主体裁切成 9:16 抖音竖屏拼在一起，加 0.5 秒淡入淡出转场，第 4 秒插入 `broll.mp4` 画面保留主讲人声音，铺一首 `bgm.mp3` 说话时自动压低音量、片尾淡出 2 秒。”
+> “把 `cam_wide.mp4` 和 `demo.mp4` 按左侧人物主体裁切成 9:16 抖音竖屏拼在一起，按音乐 `bgm.mp3` 的鼓点自动卡点切换、从 0:30 副歌切入并淡入淡出，中间按时间清单插两段 B-roll；原片自带硬字幕的话加个半透明黑底框盖住，最后抓一张 `0:05` 的高清封面。”
 
 对应底层核心能力（由智能体自动组装调用）：
-- `mashup.py cam_wide.mp4 demo.mp4 --aspect 9:16 --fit crop --crop-anchor left --transition fade --broll broll.mp4 --broll-at 4 --broll-audio a --music bgm.mp3 --duck --music-fade-out 2.0 --lufs -14`
+- `mashup.py cam_wide.mp4 demo.mp4 --aspect 9:16 --fit crop --crop-anchor left --broll-manifest brolls.json --music bgm.mp3 --music-start 0:30 --music-fade-in 0.8 --music-fade-out 2.0 --beat-sync --duck --lufs -14`
+- `caption.py out.mp4 --srt subs.srt --style box`（遮旧字幕黑底条，对 iPhone/相机 HDR 素材默认自动做防发灰色调映射）
+- `look.py out.mp4 --frame 0:05 -o cover.png`（抓高清单帧封面）
 
-### 场景 D：外录麦克风 / 多机位音画对齐
+### 场景 D：外录麦克风对齐、变速重排字幕与 NLE 精修交付
 > **你对智能体说：**
-> “`camera.mp4` 的相机收音很差，帮我用外录的 `lav.wav` 对齐替换掉它的音轨，顺便修正长录制的时钟漂移。”
+> “`camera.mp4` 的相机收音很差，帮我用 `lav.wav` 对齐替换掉音轨；再把口播去停顿、整体 `1.2x` 加速并归一化到 `-16 LUFS`，把原来的 `camera.srt` 时间轴同步重排一下，顺便导出能直接拖进达芬奇精修的 `.edl` 工程文件。”
 
-对应能力：`align.py sync camera.mp4 lav.wav --replace-audio --fix-drift`。
+对应能力：
+- `align.py sync camera.mp4 lav.wav --replace-audio --fix-drift`
+- `silence.py camera_synced.mp4 --srt-in camera.srt --srt-out clean.srt --lufs -16 --cmx-edl rough.edl -o clean.mp4`（也可在 `cut.py` 中直接加 `--speed 1.2 --srt-map ... --srt-out ... --cmx-edl ...`；大文件夹批量去静音可执行 `batch.py FOLDER --mode silence --lufs -16`）
 
 ---
 
@@ -185,13 +189,21 @@ python skills/clipperx/scripts/render.py project.json
 
 ---
 
-## 5. 模型与后端切换指南
+## 5. 模型切换、字幕提速与方言指南
 
-- **切换 TTS 模型/后端**：
-  - 默认使用 `qwen3_tts`（`Qwen/Qwen3-TTS-12Hz-0.6B-Base`）；如需更高质量克隆可指定 `--model Qwen/Qwen3-TTS-12Hz-1.7B-Base`，或修改 `skills/clipperx/assets/tts_providers.json`。
+- **快速生成中英文双语字幕的 3 种推荐路径**：
+  1. **宿主智能体直译注入（最快，通常 <2 秒）**：让对话中的编程智能体直接把 `.srt` 台词翻译成 JSON 列表并运行 `translate.py input.srt --translations-json trans.json`，免外网 API Key 且零冷启动；
+  2. **本地新一代模型单环境零冲突**：默认 `translate.py --backend hunyuan` 已升级为批量推理+缓存的 `tencent/HY-MT1.5-1.8B`（兼容 `qwen-tts`）；若想用最新的 `tencent/Hy-MT3-1.8B-GGUF`，可使用 `--backend hymt3`（自动走本机 Ollama 或 `llama-cpp-python`）；
+  3. **ASR 与压制提速**：优先使用 `faster-whisper`（可加 `--fast`）；双语草稿审核阶段先用 `caption.py --mode mux` 秒级软封装确认效果，定稿再用 `--mode burn --hw auto`（自动调用 GPU 硬件加速）。
+- **方言支持（粤语 / 四川话 / 上海话 / 东北话 / 闽南话等）**：
+  - 听写识别：`asr.py talk.mp4 --dialect 粤语`（已装 `funasr` 时多方言自动走 FunASR；Whisper 自动启用方言提示并保留地道粤语用字）；
+  - 翻译与改写：`translate.py talk.srt --target zh --dialect 四川话` 或 `--target yue`；
+  - 克隆与方言配音：`voice_clone.py src.mp4 --name speaker --dialect 粤语`；`tts.py --srt sub.srt --voice speaker --provider qwen3_tts`（9 大汉语方言）或 `--provider cosyvoice`（Fun-CosyVoice3 支持 18+ 方言）。
+- **切换 TTS 模型与质量档位**：
+  - 默认使用 `qwen3_tts`（快速档 `0.6B-Base`）；如需更高音色相似度可传 `--quality high`（自动切换 `Qwen/Qwen3-TTS-12Hz-1.7B-Base`）或 `--model 1.7b`。
   - 需要严格卡死每句时长时，可切换 `--provider indextts2`；跨语种方言场景可切换 `--provider cosyvoice`；已有外部 Fish-Speech / OpenAI TTS 接口可设置 `CLIPPERX_TTS_HTTP_ENDPOINT` 并使用 `--provider openai_compat`。
-  - 独立环境隔离：若某 TTS 模型与当前环境存在包版本冲突，可配置环境变量 `CLIPPERX_QWEN3_TTS_PYTHON` / `CLIPPERX_INDEXTTS2_PYTHON` / `CLIPPERX_COSYVOICE_PYTHON` 指向其专属 Python 解释器。
-- **释放 TTS Worker 显存**：Worker 在空闲 600 秒后会自动退出；也可随时通过 `tts.py --provider qwen3_tts --stop-worker` 立即释放显存（建议与 7B 级本地翻译模型接力使用时按单次任务依次运行）。
+  - 独立环境隔离：若某模型与当前环境存在包版本冲突，可配置环境变量 `CLIPPERX_QWEN3_TTS_PYTHON` / `CLIPPERX_INDEXTTS2_PYTHON` / `CLIPPERX_COSYVOICE_PYTHON` 指向其专属 Python 解释器。
+- **释放 TTS Worker 显存**：Worker 在空闲 600 秒后会自动退出；也可随时通过 `tts.py --provider qwen3_tts --stop-worker` 立即释放显存。
 
 ---
 

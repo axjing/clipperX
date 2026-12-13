@@ -11,6 +11,8 @@
       "display_name": "Qwen3-TTS (Autoregressive Zero-Shot + NL Instruct)",
       "license": "Apache-2.0",
       "default_model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+      "high_quality_model": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "dialects": ["mandarin", "yue", "sichuan", "beijing", "wuu", "nan", "tianjin", "shaanxi"],
       "python_env": "${CLIPPERX_QWEN3_TTS_PYTHON}",
       "endpoint_env": "CLIPPERX_QWEN3_TTS_ENDPOINT",
       "capabilities": {
@@ -38,9 +40,11 @@
       "notes": "Recommended for video dubbing and strict subtitle-window duration matching."
     },
     "cosyvoice": {
-      "display_name": "CosyVoice2 / CosyVoice3 (Cross-Lingual Autoregressive)",
+      "display_name": "CosyVoice3 / CosyVoice2 (Cross-Lingual & 18+ Dialects)",
       "license": "Apache-2.0",
-      "default_model": "FunAudioLLM/CosyVoice2-0.5B",
+      "default_model": "FunAudioLLM/Fun-CosyVoice3-0.5B",
+      "fallback_model": "FunAudioLLM/CosyVoice2-0.5B",
+      "dialects": ["mandarin", "yue", "sichuan", "wuu", "nan", "dongbei", "shaanxi", "hakka", "tianjin", "shandong"],
       "python_env": "${CLIPPERX_COSYVOICE_PYTHON}",
       "endpoint_env": "CLIPPERX_COSYVOICE_ENDPOINT",
       "capabilities": {

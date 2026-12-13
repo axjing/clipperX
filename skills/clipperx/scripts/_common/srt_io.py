@@ -64,6 +64,42 @@ def write_srt(path: str | Path, cues: List[SubtitleCue]) -> Path:
     return write_text_utf8(path, format_srt(cues))
 
 
+def remap_srt_for_ranges(
+    cues: List[SubtitleCue],
+    keep_ranges: List[Tuple[float, float]],
+    *,
+    speed: float = 1.0,
+) -> List[SubtitleCue]:
+    """Re-time subtitle cues onto the edited timeline defined by keep_ranges and speed."""
+    spd = max(0.1, float(speed))
+    timeline_offsets: List[Tuple[float, float, float]] = []
+    acc = 0.0
+    for rs, re_t in sorted(keep_ranges, key=lambda x: x[0]):
+        if re_t > rs:
+            timeline_offsets.append((rs, re_t, acc))
+            acc += (re_t - rs)
+
+    out: List[SubtitleCue] = []
+    for cue in cues:
+        for rs, re_t, out_base in timeline_offsets:
+            ov_s = max(cue.start, rs)
+            ov_e = min(cue.end, re_t)
+            if ov_e - ov_s <= 0.02:
+                continue
+            new_s = round((out_base + (ov_s - rs)) / spd, 3)
+            new_e = round((out_base + (ov_e - rs)) / spd, 3)
+            if new_e <= new_s:
+                continue
+            out.append(SubtitleCue(
+                index=len(out) + 1,
+                start=new_s,
+                end=new_e,
+                text=cue.text,
+                translation=cue.translation,
+            ))
+    return out
+
+
 def parse_markdown_selection(md_path: str | Path) -> Tuple[bool, List[int]]:
     """Parse clipperX-style markdown checklist, returning (done_editing, selected_indices)."""
     text = read_text_utf8(md_path)
@@ -184,6 +220,11 @@ def build_ass_subtitles(
     primary_color: str = "&H00FFFFFF",
     secondary_color: str = "&H0000D7FF",
     translation_color: str = "&H00E0E0E0",
+    outline_color: str = "&H00101010",
+    back_color: str = "&H80000000",
+    border_style: int = 1,
+    outline: Optional[float] = None,
+    shadow: Optional[float] = None,
     margin_v: int = 80,
     margin_lr: int = 60,
     max_lines: int = 2,
@@ -191,7 +232,7 @@ def build_ass_subtitles(
     karaoke_words: Optional[List[Dict[str, Any]]] = None,
     animate: str = "none",
 ) -> str:
-    """Build an ASS subtitle script supporting bilingual lines, placement, and optional karaoke."""
+    """Build an ASS subtitle script supporting bilingual lines, placement, box styles, and karaoke."""
     if position == "top":
         align, mv = 8, margin_v
     elif position == "middle":
@@ -199,8 +240,11 @@ def build_ass_subtitles(
     else:
         align, mv = 2, margin_v
 
-    outline_w = round(max(1.2, font_size / 22.0), 2)
-    trans_outline_w = round(max(1.0, secondary_font_size / 20.0), 2)
+    outline_w = round(float(outline), 2) if outline is not None else round(max(1.2, font_size / 22.0), 2)
+    trans_outline_w = round(float(outline), 2) if outline is not None else round(max(1.0, secondary_font_size / 20.0), 2)
+    sh_w = round(float(shadow), 2) if shadow is not None else 1.0
+    trans_sh_w = round(float(shadow), 2) if shadow is not None else 0.8
+    eff_outline_color = back_color if border_style == 3 else outline_color
 
     header = "\n".join([
         "[Script Info]",
@@ -212,8 +256,8 @@ def build_ass_subtitles(
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,{font_name},{font_size},{primary_color},{secondary_color},&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline_w},1.0,{align},{margin_lr},{margin_lr},{mv},1",
-        f"Style: Trans,{font_name},{secondary_font_size},{translation_color},{secondary_color},&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,{trans_outline_w},0.8,{align},{margin_lr},{margin_lr},{mv},1",
+        f"Style: Default,{font_name},{font_size},{primary_color},{secondary_color},{eff_outline_color},{back_color},-1,0,0,0,100,100,0,0,{border_style},{outline_w},{sh_w},{align},{margin_lr},{margin_lr},{mv},1",
+        f"Style: Trans,{font_name},{secondary_font_size},{translation_color},{secondary_color},{eff_outline_color},{back_color},0,0,0,0,100,100,0,0,{border_style},{trans_outline_w},{trans_sh_w},{align},{margin_lr},{margin_lr},{mv},1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
